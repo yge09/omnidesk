@@ -28,7 +28,14 @@ def has_module(name: str) -> bool:
 
 def smoke_test_binary(binary: Path) -> None:
     print(f"==> Smoke testing {binary} ...")
-    res = subprocess.run([str(binary), "--help"], capture_output=True, text=True, timeout=30)
+    res = subprocess.run(
+        [str(binary), "--help"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
     if res.returncode != 0:
         raise RuntimeError(f"--help failed (code {res.returncode}): {res.stderr}")
 
@@ -51,6 +58,8 @@ def smoke_test_binary(binary: Path) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     try:
         url = f"http://127.0.0.1:{port}/api/local-host-info"

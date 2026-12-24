@@ -318,7 +318,16 @@ class HostRuntimeConfig:
         lines.append("╚══════════════════════════════════════════════════════════════════╝")
         lines.append(info["connect_code"])
         lines.append("")
-        print("\n".join(lines), flush=True)
+        text = "\n".join(lines)
+        try:
+            print(text, flush=True)
+        except Exception:
+            try:
+                enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+                safe = text.encode(enc, errors="replace").decode(enc, errors="replace")
+                print(safe, flush=True)
+            except Exception:
+                pass
 
 
 class ScreenCapturer:
@@ -346,7 +355,8 @@ class ScreenCapturer:
     def _get_sct(self) -> Any:
         sct = getattr(self._tls, "sct", None)
         if sct is None:
-            sct = mss.mss()
+            factory = getattr(mss, "MSS", mss.mss)
+            sct = factory()
             self._tls.sct = sct
         return sct
 
@@ -1812,6 +1822,12 @@ async def run_relay_agent(
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(
         description="OmniDesk v3.0 Host Agent — run with zero arguments for UU-style auto ID/password!"
     )
