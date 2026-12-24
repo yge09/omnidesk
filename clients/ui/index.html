@@ -3,28 +3,62 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#00d8a6" />
-  <title>OmniDesk · 跨平台远程控制客户端</title>
+  <meta name="theme-color" content="#1677ff" />
+  <title>OmniDesk · 网易 UU 风格跨平台远程控制</title>
   <link rel="manifest" href="./manifest.json" />
   <style>
+    /* =====================================================================
+       OmniDesk v3.2 — NetEase UU Remote Latest Edition (纯净蓝白 / 极夜深蓝)
+       ===================================================================== */
     :root {
-      --bg-base: #0b0f17;
-      --bg-sidebar: #0e1420;
-      --bg-panel: #131b29;
-      --bg-card: #161f2e;
-      --bg-card-hover: #1c283d;
-      --bg-input: #0a0f18;
-      --border: #243044;
-      --border-soft: #1c2638;
+      --bg-base: #f4f7fc;
+      --bg-sidebar: #ffffff;
+      --bg-panel: #ffffff;
+      --bg-card: #f7faff;
+      --bg-card-hover: #eef5ff;
+      --bg-input: #f3f6fb;
+      --bg-subtle: #edf2fa;
+      --border: #e2eaf5;
+      --border-soft: #ecf1f8;
+      --text: #111c32;
+      --text-dim: #5b6b84;
+      --text-muted: #8a99b0;
+      --uu-blue: #1677ff;
+      --uu-blue-2: #00a8ff;
+      --uu-green: #1677ff;
+      --uu-cyan: #00a8ff;
+      --uu-green-dim: rgba(22, 119, 255, 0.11);
+      --ok: #10b981;
+      --ok-dim: rgba(16, 185, 129, 0.13);
+      --danger: #f43f5e;
+      --warn: #f59e0b;
+      --shadow-sm: 0 2px 10px rgba(15, 35, 66, 0.045);
+      --shadow-md: 0 8px 26px rgba(15, 35, 66, 0.08);
+      --radius: 16px;
+    }
+
+    html[data-theme="dark"] {
+      --bg-base: #0b111e;
+      --bg-sidebar: #0f1729;
+      --bg-panel: #141e32;
+      --bg-card: #18253d;
+      --bg-card-hover: #1e2e4a;
+      --bg-input: #0c1322;
+      --bg-subtle: #111b2e;
+      --border: #24344f;
+      --border-soft: #1b2840;
       --text: #f1f5f9;
       --text-dim: #94a3b8;
       --text-muted: #64748b;
-      --uu-green: #00d8a6;
-      --uu-cyan: #00b8d9;
-      --uu-green-dim: rgba(0, 216, 166, 0.14);
-      --danger: #f43f5e;
-      --warn: #f59e0b;
-      --radius: 14px;
+      --uu-blue: #2b85ff;
+      --uu-blue-2: #00b4ff;
+      --uu-green: #2b85ff;
+      --uu-cyan: #00b4ff;
+      --uu-green-dim: rgba(43, 133, 255, 0.16);
+      --ok: #10b981;
+      --ok-dim: rgba(16, 185, 129, 0.16);
+      --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.28);
+      --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
     }
 
     * { box-sizing: border-box; }
@@ -36,66 +70,78 @@
       height: 100%;
       background: var(--bg-base);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
       font-size: 14px;
-      line-height: 1.45;
+      line-height: 1.5;
       overflow: hidden;
+      -webkit-font-smoothing: antialiased;
     }
 
     button, input, select { font-family: inherit; color: inherit; }
     button { cursor: pointer; border: none; background: transparent; }
 
     ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-thumb { background: #2d3b52; border-radius: 99px; }
+    ::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.35); border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(22, 119, 255, 0.45); }
 
     .hidden { display: none !important; }
 
     .uu-gradient {
-      background: linear-gradient(135deg, var(--uu-green) 0%, var(--uu-cyan) 100%);
-      color: #041314;
-      font-weight: 700;
+      background: linear-gradient(135deg, var(--uu-blue) 0%, var(--uu-blue-2) 100%);
+      color: #ffffff;
+      font-weight: 600;
+      box-shadow: 0 4px 14px rgba(22, 119, 255, 0.28);
     }
-    .uu-gradient:hover { filter: brightness(1.06); }
+    .uu-gradient:hover {
+      filter: brightness(1.05);
+      box-shadow: 0 6px 18px rgba(22, 119, 255, 0.36);
+    }
 
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      padding: 8px 14px;
+      padding: 8px 15px;
       border-radius: 10px;
       font-size: 13px;
       font-weight: 600;
-      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+      transition: background 0.16s, border-color 0.16s, box-shadow 0.16s, transform 0.12s;
       white-space: nowrap;
     }
+    .btn:active { transform: translateY(0.5px); }
     .btn-secondary {
-      background: #1b2537;
+      background: var(--bg-panel);
       border: 1px solid var(--border);
       color: var(--text);
     }
-    .btn-secondary:hover { background: #243249; }
+    .btn-secondary:hover {
+      background: var(--bg-card-hover);
+      border-color: rgba(22, 119, 255, 0.38);
+      color: var(--uu-blue);
+    }
 
     .btn-ghost {
-      background: rgba(255, 255, 255, 0.05);
+      background: var(--bg-subtle);
       border: 1px solid var(--border-soft);
-      color: var(--text);
-      padding: 5px 9px;
+      color: var(--text-dim);
+      padding: 5px 10px;
       font-size: 12px;
       border-radius: 8px;
+      font-weight: 500;
     }
-    .btn-ghost:hover { background: rgba(255, 255, 255, 0.12); }
-    .btn-ghost.active { background: var(--uu-green-dim); color: var(--uu-green); border-color: rgba(0, 216, 166, 0.4); }
+    .btn-ghost:hover { background: var(--bg-card-hover); color: var(--uu-blue); border-color: rgba(22, 119, 255, 0.25); }
+    .btn-ghost.active { background: var(--uu-green-dim); color: var(--uu-blue); border-color: rgba(22, 119, 255, 0.38); }
 
     .btn-danger {
-      background: rgba(244, 63, 94, 0.9);
+      background: linear-gradient(135deg, #f43f5e, #e11d48);
       color: #fff;
-      padding: 5px 12px;
+      padding: 5px 13px;
       font-size: 12px;
       border-radius: 999px;
       font-weight: 600;
     }
-    .btn-danger:hover { background: #f43f5e; }
+    .btn-danger:hover { filter: brightness(1.08); }
 
     .input, .select {
       width: 100%;
@@ -106,11 +152,15 @@
       color: var(--text);
       font-size: 13px;
       outline: none;
-      transition: border-color 0.15s;
+      transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
     }
-    .input:focus, .select:focus { border-color: var(--uu-green); }
+    .input:focus, .select:focus {
+      border-color: var(--uu-blue);
+      background: var(--bg-panel);
+      box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.13);
+    }
 
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
 
     /* Main Shell Layout */
     #app-shell {
@@ -120,41 +170,51 @@
       overflow: hidden;
     }
 
-    /* Sidebar */
+    /* Sidebar — Latest NetEase UU Clean Left Rail */
     .sidebar {
-      width: 230px;
+      width: 224px;
       background: var(--bg-sidebar);
-      border-right: 1px solid var(--border-soft);
+      border-right: 1px solid var(--border);
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       flex-shrink: 0;
+      z-index: 10;
     }
 
     .brand {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 18px 16px 16px;
-      border-bottom: 1px solid var(--border-soft);
+      gap: 11px;
+      padding: 20px 18px 16px;
     }
     .brand-logo {
-      width: 36px;
-      height: 36px;
-      border-radius: 11px;
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
       display: flex;
       align-items: center;
       justify-content: center;
       font-size: 15px;
       font-weight: 900;
-      box-shadow: 0 0 22px rgba(0, 216, 166, 0.25);
+      color: #fff;
+      box-shadow: 0 6px 16px rgba(22, 119, 255, 0.32);
       flex-shrink: 0;
     }
-    .brand-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
-    .brand-sub { font-size: 11px; color: var(--uu-green); }
+    .brand-title { font-size: 16px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); }
+    .brand-sub {
+      display: inline-block;
+      margin-top: 2px;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: var(--uu-green-dim);
+      color: var(--uu-blue);
+    }
 
     .nav-list {
-      padding: 12px 10px;
+      padding: 8px 12px;
       display: flex;
       flex-direction: column;
       gap: 4px;
@@ -162,30 +222,45 @@
     .nav-item {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      font-size: 13px;
+      gap: 11px;
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-size: 13.5px;
       font-weight: 500;
       color: var(--text-dim);
-      border-left: 3px solid transparent;
       text-align: left;
-      transition: background 0.15s, color 0.15s;
+      position: relative;
+      transition: background 0.16s, color 0.16s;
     }
-    .nav-item:hover { background: var(--bg-card); color: var(--text); }
+    .nav-item:hover { background: var(--bg-card-hover); color: var(--text); }
     .nav-item.active {
-      background: linear-gradient(90deg, rgba(0, 216, 166, 0.18) 0%, rgba(0, 216, 166, 0.03) 100%);
-      color: #00e8b2;
-      border-left-color: var(--uu-green);
-      font-weight: 600;
+      background: var(--uu-green-dim);
+      color: var(--uu-blue);
+      font-weight: 700;
     }
-    .nav-item svg { width: 17px; height: 17px; flex-shrink: 0; }
+    .nav-item.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 9px;
+      bottom: 9px;
+      width: 3.5px;
+      border-radius: 0 4px 4px 0;
+      background: linear-gradient(180deg, var(--uu-blue), var(--uu-blue-2));
+    }
+    .nav-item svg { width: 18px; height: 18px; flex-shrink: 0; }
 
-    .sidebar-status {
-      margin: 12px;
+    .sidebar-bottom {
       padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      border-top: 1px solid var(--border-soft);
+    }
+    .sidebar-status {
+      padding: 11px 12px;
       border-radius: 12px;
-      background: var(--bg-panel);
+      background: var(--bg-card);
       border: 1px solid var(--border);
       font-size: 12px;
     }
@@ -193,14 +268,31 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 4px;
+      margin-bottom: 5px;
     }
+    .theme-toggle-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-soft);
+      color: var(--text-dim);
+      font-size: 12px;
+      font-weight: 500;
+      transition: background 0.15s, color 0.15s;
+    }
+    .theme-toggle-btn:hover { background: var(--bg-card-hover); color: var(--uu-blue); }
+
     .dot {
       display: inline-block;
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
-      background: var(--uu-green);
+      background: var(--ok);
     }
     .dot.warn { background: var(--warn); }
     .dot.off { background: var(--text-muted); }
@@ -209,7 +301,7 @@
     .main-area {
       flex: 1;
       overflow-y: auto;
-      padding: 24px 28px;
+      padding: 24px 30px;
       background: var(--bg-base);
     }
 
@@ -221,23 +313,55 @@
       gap: 12px;
       margin-bottom: 18px;
     }
-    .page-title { margin: 0; font-size: 20px; font-weight: 700; }
-    .page-sub { margin: 3px 0 0; font-size: 12px; color: var(--text-dim); }
+    .page-title { margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); }
+    .page-sub { margin: 3px 0 0; font-size: 12.5px; color: var(--text-dim); }
     .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
     .card {
       background: var(--bg-panel);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 16px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    /* Home UU Local Host Hero Strip */
+    .uu-home-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      background: linear-gradient(135deg, rgba(22, 119, 255, 0.08) 0%, rgba(0, 168, 255, 0.04) 100%);
+      border: 1px solid rgba(22, 119, 255, 0.22);
+      border-radius: var(--radius);
+      padding: 14px 18px;
+      margin-bottom: 18px;
+      box-shadow: var(--shadow-sm);
+    }
+    .uu-home-strip-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .uu-home-id-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px 12px;
     }
 
     .quick-banner {
-      background: linear-gradient(135deg, rgba(0, 216, 166, 0.11), rgba(0, 184, 217, 0.06));
-      border: 1px solid rgba(0, 216, 166, 0.35);
+      background: linear-gradient(135deg, rgba(22, 119, 255, 0.09), rgba(0, 168, 255, 0.05));
+      border: 1px solid rgba(22, 119, 255, 0.28);
       border-radius: var(--radius);
       padding: 16px 18px;
       margin-bottom: 18px;
+      box-shadow: var(--shadow-sm);
     }
     .quick-banner-head {
       display: flex;
@@ -250,40 +374,122 @@
     .quick-banner-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
     .quick-banner-form .input { flex: 1; min-width: 170px; }
 
-    /* Device Grid */
+    /* Device Grid — Latest NetEase UU Visual Monitor Preview Cards */
     .device-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-      gap: 14px;
+      grid-template-columns: repeat(auto-fill, minmax(292px, 1fr));
+      gap: 16px;
     }
     .device-card {
       background: var(--bg-panel);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 16px;
+      overflow: hidden;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 14px;
-      transition: background 0.15s, border-color 0.15s;
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
     }
-    .device-card:hover { background: var(--bg-card-hover); border-color: #32445f; }
+    .device-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(22, 119, 255, 0.42);
+      box-shadow: var(--shadow-md);
+    }
+
+    .dev-preview {
+      position: relative;
+      height: 112px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .dev-preview.os-windows {
+      background: radial-gradient(circle at 20% 25%, #3b9cff 0%, #1664e8 48%, #0d2b6b 100%);
+    }
+    .dev-preview.os-macos {
+      background: radial-gradient(circle at 80% 20%, #38bdf8 0%, #4f46e5 52%, #1e1b4b 100%);
+    }
+    .dev-preview.os-linux {
+      background: radial-gradient(circle at 25% 80%, #0ea5e9 0%, #1e3a5f 55%, #0f172a 100%);
+    }
+    .dev-preview::after {
+      content: "";
+      position: absolute;
+      right: 16px;
+      bottom: 14px;
+      width: 96px;
+      height: 58px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+      backdrop-filter: blur(4px);
+      pointer-events: none;
+    }
+    .dev-preview-top {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .dev-preview-os {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #fff;
+      background: rgba(15, 23, 42, 0.38);
+      backdrop-filter: blur(6px);
+    }
+    .dev-preview-os svg { width: 13px; height: 13px; }
+    .dev-preview-bottom {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dev-preview-chip {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 6px;
+      color: rgba(255, 255, 255, 0.92);
+      background: rgba(15, 23, 42, 0.36);
+      backdrop-filter: blur(4px);
+    }
+
+    .dev-body {
+      padding: 14px 16px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
     .dev-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-    .dev-info { display: flex; align-items: center; gap: 11px; min-width: 0; }
+    .dev-info { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .dev-icon {
-      width: 40px;
-      height: 40px;
-      border-radius: 11px;
-      background: var(--bg-base);
-      border: 1px solid var(--border);
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--uu-green-dim);
+      border: 1px solid rgba(22, 119, 255, 0.16);
       display: flex;
       align-items: center;
       justify-content: center;
-      color: var(--uu-green);
+      color: var(--uu-blue);
       flex-shrink: 0;
     }
-    .dev-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .dev-addr { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
+    .dev-name { font-weight: 700; font-size: 14.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dev-addr { font-size: 11.5px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
 
     .pill {
       display: inline-flex;
@@ -295,46 +501,51 @@
       font-weight: 600;
       white-space: nowrap;
     }
-    .pill-ok { background: var(--uu-green-dim); color: var(--uu-green); }
-    .pill-off { background: rgba(100, 116, 139, 0.2); color: var(--text-dim); }
-    .pill-warn { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+    .pill-ok { background: var(--ok-dim); color: var(--ok); }
+    .pill-off { background: rgba(100, 116, 139, 0.15); color: var(--text-dim); }
+    .pill-warn { background: rgba(245, 158, 11, 0.16); color: #d97706; }
+    html[data-theme="dark"] .pill-warn { color: #fbbf24; }
+    .dev-preview .pill-ok { background: rgba(16, 185, 129, 0.9); color: #fff; }
+    .dev-preview .pill-off { background: rgba(15, 23, 42, 0.55); color: #e2e8f0; }
+    .dev-preview .pill-warn { background: rgba(245, 158, 11, 0.9); color: #fff; }
 
     .dev-tags { display: flex; flex-wrap: wrap; gap: 6px; }
     .tag {
       font-size: 11px;
       padding: 2px 8px;
       border-radius: 6px;
-      background: var(--bg-base);
+      background: var(--bg-subtle);
       border: 1px solid var(--border-soft);
       color: var(--text-dim);
     }
-    .dev-actions { display: flex; align-items: center; gap: 8px; }
-    .dev-actions .btn-connect { flex: 1; }
+    .dev-actions { display: flex; align-items: center; gap: 6px; }
+    .dev-actions .btn-connect { flex: 1; padding: 8px 12px; }
 
     .empty-state {
       text-align: center;
-      padding: 46px 20px;
-      border: 1px dashed var(--border);
+      padding: 52px 24px;
+      background: var(--bg-panel);
+      border: 1.5px dashed var(--border);
       border-radius: var(--radius);
       color: var(--text-dim);
     }
 
     .grid-2 {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      gap: 16px;
-      max-width: 960px;
+      grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+      gap: 18px;
+      max-width: 1020px;
     }
     .field { margin-bottom: 12px; }
-    .field label { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 5px; }
+    .field label { display: block; font-size: 12px; font-weight: 500; color: var(--text-dim); margin-bottom: 5px; }
 
     .code-box {
       background: var(--bg-input);
-      border: 1px solid var(--border-soft);
+      border: 1px solid var(--border);
       border-radius: 10px;
       padding: 10px 12px;
-      font-size: 11px;
-      color: #cbd5e1;
+      font-size: 11.5px;
+      color: var(--text);
       overflow-x: auto;
       white-space: pre-wrap;
       word-break: break-all;
@@ -342,13 +553,13 @@
     }
 
     .uu-id-box {
-      background: var(--bg-input);
-      border: 1px solid var(--border-soft);
-      border-radius: 12px;
-      padding: 12px 14px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 13px 15px;
       margin-bottom: 10px;
     }
-    .uu-id-label { font-size: 11px; color: var(--text-dim); margin-bottom: 4px; }
+    .uu-id-label { font-size: 11.5px; font-weight: 500; color: var(--text-dim); margin-bottom: 4px; }
     .uu-id-row {
       display: flex;
       align-items: center;
@@ -356,22 +567,22 @@
       gap: 8px;
     }
     .uu-id-val {
-      font-size: 24px;
+      font-size: 27px;
       font-weight: 800;
       letter-spacing: 0.06em;
-      color: #fff;
+      color: var(--uu-blue);
     }
     .uu-code-val {
-      font-size: 20px;
+      font-size: 21px;
       font-weight: 800;
       letter-spacing: 0.1em;
-      color: var(--uu-green);
+      color: var(--text);
     }
     .uu-url-list {
       display: flex;
       flex-direction: column;
       gap: 6px;
-      margin-top: 10px;
+      margin-top: 8px;
     }
     .uu-url-row {
       display: flex;
@@ -391,7 +602,8 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       overflow: hidden;
-      max-width: 980px;
+      max-width: 1020px;
+      box-shadow: var(--shadow-sm);
     }
     .file-toolbar {
       display: flex;
@@ -399,8 +611,8 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 10px 14px;
-      background: var(--bg-sidebar);
+      padding: 11px 14px;
+      background: var(--bg-card);
       border-bottom: 1px solid var(--border);
     }
     .file-list { max-height: 55vh; overflow-y: auto; }
@@ -409,35 +621,35 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 9px 12px;
+      padding: 9px 14px;
       border-bottom: 1px solid var(--border-soft);
       font-size: 13px;
     }
-    .file-row:hover { background: rgba(255, 255, 255, 0.04); }
+    .file-row:hover { background: var(--bg-card-hover); }
     .file-row-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; cursor: pointer; }
-    .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
     .file-meta { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
     .file-row-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
     .mini-act {
-      padding: 3px 6px;
+      padding: 3px 8px;
       border-radius: 6px;
       font-size: 11px;
       color: var(--text-dim);
-      background: rgba(255, 255, 255, 0.05);
+      background: var(--bg-subtle);
     }
-    .mini-act:hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
-    .mini-act.del:hover { background: rgba(244, 63, 94, 0.22); color: #fda4af; }
+    .mini-act:hover { background: var(--uu-green-dim); color: var(--uu-blue); }
+    .mini-act.del:hover { background: rgba(244, 63, 94, 0.16); color: var(--danger); }
 
     .progress-wrap {
       padding: 10px 14px;
-      background: var(--bg-input);
+      background: var(--bg-card);
       border-bottom: 1px solid var(--border);
       font-size: 12px;
     }
     .progress-bar {
       width: 100%;
       height: 6px;
-      background: #1e293b;
+      background: var(--border);
       border-radius: 99px;
       overflow: hidden;
       margin-top: 6px;
@@ -445,12 +657,12 @@
     .progress-fill {
       height: 100%;
       width: 0%;
-      background: linear-gradient(90deg, var(--uu-green), var(--uu-cyan));
+      background: linear-gradient(90deg, var(--uu-blue), var(--uu-blue-2));
       transition: width 0.12s;
     }
 
     /* Settings */
-    .settings-card { max-width: 740px; display: flex; flex-direction: column; gap: 16px; }
+    .settings-card { max-width: 780px; display: flex; flex-direction: column; gap: 16px; }
     .setting-row {
       display: flex;
       flex-wrap: wrap;
@@ -461,13 +673,13 @@
       border-bottom: 1px solid var(--border-soft);
     }
     .setting-row:last-of-type { border-bottom: none; padding-bottom: 0; }
-    .setting-row .select { width: auto; min-width: 185px; }
+    .setting-row .select { width: auto; min-width: 195px; }
 
     /* Mobile Bottom Nav */
     .mobile-nav {
       display: none;
       background: var(--bg-sidebar);
-      border-top: 1px solid var(--border-soft);
+      border-top: 1px solid var(--border);
       padding: 6px 4px;
       grid-template-columns: repeat(4, 1fr);
       flex-shrink: 0;
@@ -481,25 +693,37 @@
       font-size: 11px;
       color: var(--text-dim);
     }
-    .mob-btn.active { color: var(--uu-green); font-weight: 600; }
+    .mob-btn.active { color: var(--uu-blue); font-weight: 700; }
     .mob-btn svg { width: 18px; height: 18px; }
 
-    /* FULLSCREEN REMOTE SESSION OVERLAY */
+    /* FULLSCREEN REMOTE SESSION OVERLAY (Always immersive dark theater mode) */
     #session-overlay {
       position: fixed;
       inset: 0;
       z-index: 60;
-      background: #03060c;
+      background: #040812;
+      color: #f1f5f9;
       display: flex;
       flex-direction: column;
+      --bg-base: #0a101d;
+      --bg-panel: #111b2e;
+      --bg-card: #16233a;
+      --bg-card-hover: #1e2f4d;
+      --bg-input: #0a101c;
+      --bg-subtle: rgba(255, 255, 255, 0.06);
+      --border: #243550;
+      --border-soft: #1a2840;
+      --text: #f1f5f9;
+      --text-dim: #94a3b8;
+      --text-muted: #64748b;
     }
 
     .session-capsule-wrap {
       display: flex;
       justify-content: center;
-      padding: 7px 10px;
-      background: #0b101b;
-      border-bottom: 1px solid var(--border-soft);
+      padding: 8px 12px;
+      background: linear-gradient(180deg, rgba(10, 17, 32, 0.96), rgba(10, 17, 32, 0.85));
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       z-index: 30;
     }
     .session-capsule {
@@ -508,33 +732,42 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
-      background: rgba(18, 27, 42, 0.92);
-      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(17, 27, 46, 0.92);
+      border: 1px solid rgba(43, 133, 255, 0.28);
       border-radius: 999px;
-      padding: 5px 11px;
+      padding: 5px 12px;
       font-size: 12px;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(14px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
     }
     .session-capsule select {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
+      background: #0d1627;
+      border: 1px solid rgba(148, 163, 184, 0.25);
       border-radius: 999px;
-      padding: 3px 8px;
+      padding: 3px 9px;
       font-size: 11px;
-      color: var(--text);
+      color: #f1f5f9;
       outline: none;
     }
+    .session-capsule select:focus { border-color: #2b85ff; }
     .cap-btn {
-      padding: 4px 9px;
+      padding: 4px 10px;
       border-radius: 999px;
-      background: #1b2638;
-      color: var(--text);
-      font-size: 11px;
+      background: rgba(255, 255, 255, 0.07);
+      color: #e2e8f0;
+      font-size: 11.5px;
       font-weight: 500;
+      transition: background 0.14s, color 0.14s;
     }
-    .cap-btn:hover { background: #293852; }
-    .cap-btn.active { background: var(--uu-green-dim); color: var(--uu-green); }
-    .cap-btn.warn-on { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
+    .cap-btn:hover { background: rgba(43, 133, 255, 0.24); color: #fff; }
+    .cap-btn.active { background: rgba(43, 133, 255, 0.32); color: #60b0ff; }
+    .cap-btn.warn-on { background: rgba(245, 158, 11, 0.24); color: #fbbf24; }
+    .cap-sep {
+      width: 1px;
+      height: 14px;
+      background: rgba(255, 255, 255, 0.14);
+      margin: 0 2px;
+    }
 
     .session-body { flex: 1; display: flex; position: relative; overflow: hidden; min-height: 0; }
 
@@ -543,7 +776,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background: #02050a;
+      background: #030711;
       position: relative;
       overflow: hidden;
       touch-action: none;
@@ -593,9 +826,10 @@
       gap: 6px;
       padding: 6px 12px;
       border-radius: 999px;
-      background: rgba(15, 23, 38, 0.92);
-      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(43, 133, 255, 0.35);
       font-size: 12px;
+      color: #f1f5f9;
     }
     .color-dot {
       width: 16px;
@@ -628,8 +862,8 @@
       width: 46px;
       height: 46px;
       border-radius: 12px;
-      background: rgba(15, 23, 38, 0.72);
-      border: 1px solid rgba(0, 216, 166, 0.45);
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(43, 133, 255, 0.5);
       color: #f8fafc;
       font-weight: 700;
       font-size: 12px;
@@ -639,7 +873,7 @@
       backdrop-filter: blur(6px);
     }
     .vpad-btn:active, .vpad-btn.pressed {
-      background: rgba(0, 216, 166, 0.48);
+      background: rgba(22, 119, 255, 0.55);
       transform: scale(0.95);
     }
     .vpad-actions {
@@ -654,14 +888,14 @@
       width: 52px;
       height: 46px;
       border-radius: 12px;
-      background: rgba(15, 23, 38, 0.72);
-      border: 1px solid rgba(0, 184, 217, 0.48);
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(0, 180, 255, 0.52);
       color: #f8fafc;
       font-weight: 700;
       font-size: 11px;
       backdrop-filter: blur(6px);
     }
-    .vpad-act:active { background: rgba(0, 184, 217, 0.48); }
+    .vpad-act:active { background: rgba(0, 180, 255, 0.5); }
 
     /* Trackpad Virtual Mouse Bar */
     #trackpad-bar {
@@ -672,8 +906,8 @@
       z-index: 20;
       display: flex;
       gap: 8px;
-      background: rgba(15, 23, 38, 0.9);
-      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid #243550;
       border-radius: 12px;
       padding: 6px 10px;
     }
@@ -681,19 +915,19 @@
     /* Tools Drawer Tabs */
     .drawer-tabs {
       display: flex;
-      border-bottom: 1px solid var(--border);
-      background: #0b101b;
+      border-bottom: 1px solid #243550;
+      background: #0c1424;
     }
     .drawer-tab {
       flex: 1;
-      padding: 8px 6px;
+      padding: 9px 6px;
       font-size: 12px;
-      color: var(--text-dim);
+      color: #94a3b8;
       border-bottom: 2px solid transparent;
     }
     .drawer-tab.active {
-      color: var(--uu-green);
-      border-bottom-color: var(--uu-green);
+      color: #38a3ff;
+      border-bottom-color: #2b85ff;
       font-weight: 600;
     }
     .drawer-pane {
@@ -709,8 +943,8 @@
       min-height: 200px;
       max-height: 50vh;
       overflow-y: auto;
-      background: #070b12;
-      border: 1px solid var(--border-soft);
+      background: #070d18;
+      border: 1px solid #1e2d47;
       border-radius: 10px;
       padding: 10px;
       display: flex;
@@ -721,12 +955,12 @@
     .chat-bubble {
       padding: 7px 10px;
       border-radius: 10px;
-      background: var(--bg-card);
-      border: 1px solid var(--border-soft);
+      background: #142138;
+      border: 1px solid #223554;
       word-break: break-word;
     }
     .cap-btn.rec-on {
-      background: rgba(244, 63, 94, 0.85);
+      background: rgba(244, 63, 94, 0.88);
       color: #fff;
     }
 
@@ -738,7 +972,7 @@
       align-items: center;
       justify-content: center;
       gap: 10px;
-      color: var(--text-dim);
+      color: #94a3b8;
       pointer-events: none;
       font-size: 13px;
     }
@@ -749,11 +983,12 @@
       right: 12px;
       z-index: 35;
       width: 280px;
-      background: rgba(15, 23, 38, 0.96);
-      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.96);
+      border: 1px solid #243550;
       border-radius: 12px;
       padding: 12px 14px;
       font-size: 12px;
+      color: #f1f5f9;
       box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
     }
     .info-row {
@@ -761,23 +996,24 @@
       justify-content: space-between;
       gap: 8px;
       padding: 4px 0;
-      border-bottom: 1px solid var(--border-soft);
+      border-bottom: 1px solid #1c2a42;
     }
     .info-row:last-child { border-bottom: none; }
 
     .drawer {
       width: 390px;
       max-width: 94vw;
-      background: #0d1421;
-      border-left: 1px solid var(--border);
+      background: #0e1627;
+      border-left: 1px solid #243550;
       display: flex;
       flex-direction: column;
       z-index: 25;
       flex-shrink: 0;
+      color: #f1f5f9;
     }
     .drawer-head {
       padding: 10px 13px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid #243550;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -791,11 +1027,11 @@
       padding: 12px;
       overflow-y: auto;
       font-size: 12px;
-      background: #070b12;
+      background: #070c17;
       white-space: pre-wrap;
       word-break: break-word;
     }
-    .term-cmd { color: var(--uu-green); margin-top: 8px; }
+    .term-cmd { color: #38a3ff; margin-top: 8px; }
     .term-out { color: #e2e8f0; margin: 2px 0; }
     .term-err { color: #fda4af; margin: 2px 0; }
     .term-quick {
@@ -803,29 +1039,30 @@
       flex-wrap: wrap;
       gap: 5px;
       padding: 6px 10px;
-      background: #0a0f18;
-      border-top: 1px solid var(--border-soft);
+      background: #0a101d;
+      border-top: 1px solid #1b2840;
     }
     .term-input-bar {
       padding: 9px 10px;
-      border-top: 1px solid var(--border);
+      border-top: 1px solid #243550;
       display: flex;
       gap: 6px;
-      background: #0b101b;
+      background: #0c1424;
     }
 
     .upload-dropzone {
       margin: 8px 12px;
       padding: 10px;
-      border: 1px dashed rgba(0, 216, 166, 0.45);
+      border: 1.5px dashed rgba(22, 119, 255, 0.42);
       border-radius: 10px;
-      background: rgba(0, 216, 166, 0.05);
-      color: var(--uu-green);
+      background: rgba(22, 119, 255, 0.06);
+      color: var(--uu-blue);
       text-align: center;
       font-size: 12px;
+      font-weight: 500;
       cursor: pointer;
     }
-    .upload-dropzone.dragover { background: rgba(0, 216, 166, 0.16); border-color: var(--uu-green); }
+    .upload-dropzone.dragover { background: rgba(22, 119, 255, 0.16); border-color: var(--uu-blue); }
 
     .shortcut-bar {
       display: flex;
@@ -833,8 +1070,8 @@
       align-items: center;
       gap: 5px;
       padding: 6px 10px;
-      background: #0b101b;
-      border-top: 1px solid var(--border-soft);
+      background: #0c1424;
+      border-top: 1px solid #1c2a42;
       z-index: 30;
     }
     .shortcut-bar .input {
@@ -844,24 +1081,25 @@
       font-size: 12px;
     }
 
-    /* Floating Mini-Window (Live PiP) */
+    /* Floating Mini-Window (Live PiP — NetEase UU Mini Window) */
     #pip-window {
       position: fixed;
       bottom: 18px;
       right: 18px;
-      width: 320px;
+      width: 340px;
       max-width: 90vw;
       z-index: 70;
       border-radius: 14px;
       overflow: hidden;
-      border: 1px solid rgba(0, 216, 166, 0.55);
-      background: #0a0f18;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+      border: 1.5px solid rgba(22, 119, 255, 0.6);
+      background: #0c1424;
+      color: #f1f5f9;
+      box-shadow: 0 20px 50px rgba(15, 35, 66, 0.45);
     }
     .pip-head {
-      padding: 7px 10px;
-      background: var(--bg-panel);
-      border-bottom: 1px solid var(--border);
+      padding: 8px 11px;
+      background: #132038;
+      border-bottom: 1px solid #243550;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -869,8 +1107,8 @@
     }
     #pip-stage {
       width: 100%;
-      height: 180px;
-      background: #02050a;
+      height: 190px;
+      background: #030711;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -882,7 +1120,8 @@
       position: fixed;
       inset: 0;
       z-index: 80;
-      background: rgba(0, 0, 0, 0.72);
+      background: rgba(15, 23, 42, 0.52);
+      backdrop-filter: blur(4px);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -890,28 +1129,29 @@
     }
     .modal-card {
       width: 100%;
-      max-width: 440px;
+      max-width: 450px;
       background: var(--bg-panel);
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px;
-      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.6);
+      border-radius: 18px;
+      padding: 22px;
+      box-shadow: var(--shadow-md);
     }
     .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
-    .modal-head h2 { margin: 0; font-size: 16px; }
+    .modal-head h2 { margin: 0; font-size: 16.5px; font-weight: 700; }
 
     #toast {
       position: fixed;
       top: 16px;
       right: 16px;
       z-index: 100;
-      padding: 10px 14px;
-      border-radius: 11px;
-      background: var(--bg-card);
-      border: 1px solid rgba(0, 216, 166, 0.5);
-      font-size: 12px;
+      padding: 10px 15px;
+      border-radius: 12px;
+      background: var(--bg-panel);
+      border: 1px solid rgba(22, 119, 255, 0.35);
+      font-size: 12.5px;
+      font-weight: 500;
       color: var(--text);
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+      box-shadow: var(--shadow-md);
       max-width: 360px;
     }
 
@@ -930,10 +1170,12 @@
     <aside class="sidebar">
       <div>
         <div class="brand">
-          <div class="brand-logo uu-gradient">OD</div>
+          <div class="brand-logo uu-gradient">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="19" height="13" rx="2.5"/><path d="M8 20.5h8M12 16.5v4"/><path d="M8.5 8.5l2.5 2.5-2.5 2.5M13 13.5h3"/></svg>
+          </div>
           <div>
-            <div class="brand-title">OmniDesk v3.1</div>
-            <div class="brand-sub">主控被控一体 · 4K 144Hz</div>
+            <div class="brand-title">OmniDesk</div>
+            <div class="brand-sub">UU 极速版 · 4K 144Hz</div>
           </div>
         </div>
         <nav class="nav-list">
@@ -947,23 +1189,26 @@
           </button>
           <button class="nav-item" data-tab="files">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-            <span>文件管理</span>
+            <span>文件传输</span>
           </button>
           <button class="nav-item" data-tab="settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            <span>连接设置</span>
+            <span>系统设置</span>
           </button>
         </nav>
       </div>
 
-      <div class="sidebar-status">
-        <div class="status-row">
-          <span style="color: var(--text-dim);">当前运行模式</span>
-          <span id="sidebar-status-pill" class="pill pill-ok"><span class="dot"></span>就绪</span>
+      <div class="sidebar-bottom">
+        <div class="sidebar-status">
+          <div class="status-row">
+            <span style="color: var(--text-dim); font-weight: 500;">本机状态</span>
+            <span id="sidebar-status-pill" class="pill pill-ok"><span class="dot"></span>就绪</span>
+          </div>
+          <div id="sidebar-status-desc" class="mono" style="color: var(--text); font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+            独立客户端模式
+          </div>
         </div>
-        <div id="sidebar-status-desc" style="color: #cbd5e1; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-          独立客户端模式
-        </div>
+        <button id="theme-toggle-btn" class="theme-toggle-btn" title="切换网易 UU 纯净蓝白 / 深色极夜主题">🌙 切换深色极夜</button>
       </div>
     </aside>
 
@@ -987,6 +1232,27 @@
             <button id="cloud-sync-btn" class="btn btn-secondary" title="从自建中继服务器同步你的云端设备列表">云端同步</button>
             <button id="refresh-devices-btn" class="btn btn-secondary">检测状态</button>
             <button id="open-add-device-btn" class="btn uu-gradient">+ 添加设备</button>
+          </div>
+        </div>
+
+        <!-- Latest NetEase UU Style: Top Local Machine Quick ID Strip -->
+        <div id="home-local-strip" class="uu-home-strip hidden">
+          <div class="uu-home-strip-left">
+            <span class="pill pill-ok"><span class="dot"></span>本机允许被控</span>
+            <div class="uu-home-id-badge">
+              <span style="font-size: 11.5px; color: var(--text-dim);">本机设备 ID</span>
+              <strong id="home-local-id" class="mono" style="font-size: 15px; color: var(--uu-blue); letter-spacing: 0.05em;">--- --- ---</strong>
+              <button id="home-copy-id-btn" class="mini-act" style="color: var(--uu-blue); font-weight: 600;">复制</button>
+            </div>
+            <div class="uu-home-id-badge">
+              <span style="font-size: 11.5px; color: var(--text-dim);">验证码</span>
+              <strong id="home-local-pwd" class="mono" style="font-size: 14px; color: var(--text); letter-spacing: 0.06em;">--------</strong>
+              <button id="home-copy-pwd-btn" class="mini-act" style="color: var(--uu-blue); font-weight: 600;">复制</button>
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button id="home-copy-code-btn" class="btn btn-secondary" style="padding: 6px 12px; font-size: 12px;">复制连接口令</button>
+            <button id="home-goto-assist-btn" class="btn btn-ghost" style="padding: 6px 11px; font-size: 12px;">协助与中继设置 →</button>
           </div>
         </div>
 
@@ -1069,15 +1335,15 @@
             </div>
 
             <!-- Shown while Tauri desktop app is auto-starting bundled host -->
-            <div id="local-host-booting" class="hidden" style="background: rgba(0, 216, 166, 0.08); border: 1px solid rgba(0, 216, 166, 0.3); border-radius: 10px; padding: 12px; margin-bottom: 10px;">
-              <div style="font-size: 13px; font-weight: 600; color: var(--uu-green);">⚡ 正在自动启动内置被控端并生成本机设备 ID...</div>
-              <div id="local-host-booting-msg" style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">首次解压可能需要 2~5 秒，无需输入任何命令，请稍候。</div>
+            <div id="local-host-booting" class="hidden" style="background: var(--uu-green-dim); border: 1px solid rgba(22, 119, 255, 0.28); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px;">
+              <div style="font-size: 13px; font-weight: 600; color: var(--uu-blue);">⚡ 正在自动启动内置被控端并生成本机设备 ID...</div>
+              <div id="local-host-booting-msg" style="font-size: 11.5px; color: var(--text-dim); margin-top: 4px;">首次启动可能需要 2~5 秒，无需输入任何命令，请稍候。</div>
             </div>
 
             <!-- Shown when running inside Tauri Desktop App: Zero-CLI built-in host controls -->
             <div id="tauri-host-panel" class="hidden" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);">
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
-                <span style="font-size: 12px; font-weight: 600; color: #cbd5e1;">内置被控端设置（免命令行）</span>
+                <span style="font-size: 12.5px; font-weight: 600; color: var(--text);">内置被控端设置（免命令行）</span>
                 <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-dim); cursor: pointer;">
                   <input id="host-autostart-cb" type="checkbox" checked /> 启动软件自动开启
                 </label>
@@ -1125,8 +1391,8 @@
           <div class="card">
             <h3 style="margin: 0 0 12px; font-size: 15px;">控制远端设备</h3>
 
-            <div class="field" style="background: rgba(0, 216, 166, 0.06); border: 1px dashed rgba(0, 216, 166, 0.35); border-radius: 10px; padding: 10px;">
-              <label style="color: var(--uu-green); font-weight: 600;">⚡ 粘贴一键连接口令（自动识别地址、设备 ID 与验证码）</label>
+            <div class="field" style="background: var(--uu-green-dim); border: 1.5px dashed rgba(22, 119, 255, 0.35); border-radius: 12px; padding: 11px 12px;">
+              <label style="color: var(--uu-blue); font-weight: 600;">⚡ 粘贴一键连接口令（自动识别地址、设备 ID 与验证码）</label>
               <div style="display: flex; gap: 6px;">
                 <input id="assist-code-paste" class="input mono" type="text" placeholder="粘贴 omnidesk://connect?... 自动填充" style="font-size: 12px;" />
                 <button id="assist-parse-code-btn" class="btn btn-secondary" style="padding: 7px 11px; font-size: 12px;">解析</button>
@@ -1756,6 +2022,7 @@
       };
 
       const defaultSettings = {
+        theme: "light",
         transport: "webrtc",
         preset: "balanced",
         fps: 60,
@@ -2081,28 +2348,23 @@
           const card = document.createElement("div");
           card.className = "device-card";
 
-          const top = document.createElement("div");
-          top.className = "dev-top";
+          // Latest NetEase UU Remote style: OS-themed desktop preview banner
+          const osKey = (dev.os || "").toLowerCase().includes("mac")
+            ? "os-macos"
+            : ((dev.os || "").toLowerCase().includes("linux") ? "os-linux" : "os-windows");
+          const preview = document.createElement("div");
+          preview.className = `dev-preview ${osKey}`;
+          preview.title = "点击进入远端桌面";
+          preview.addEventListener("click", () => connectToDeviceWithPrompt(dev, false));
 
-          const info = document.createElement("div");
-          info.className = "dev-info";
-          const iconBox = document.createElement("div");
-          iconBox.className = "dev-icon";
-          iconBox.appendChild(createOsIconSvg(dev.os));
-
-          const textWrap = document.createElement("div");
-          textWrap.style.minWidth = "0";
-          const nameEl = document.createElement("div");
-          nameEl.className = "dev-name";
-          nameEl.textContent = dev.name;
-          const addrEl = document.createElement("div");
-          addrEl.className = "dev-addr mono";
-          addrEl.textContent = dev.mode === "relay" ? `${dev.addr} · ${dev.deviceId}` : dev.addr;
-          addrEl.title = addrEl.textContent;
-          textWrap.appendChild(nameEl);
-          textWrap.appendChild(addrEl);
-          info.appendChild(iconBox);
-          info.appendChild(textWrap);
+          const prevTop = document.createElement("div");
+          prevTop.className = "dev-preview-top";
+          const osChip = document.createElement("span");
+          osChip.className = "dev-preview-os";
+          osChip.appendChild(createOsIconSvg(dev.os));
+          const osLabel = document.createElement("span");
+          osLabel.textContent = dev.os || "PC";
+          osChip.appendChild(osLabel);
 
           const statusPill = document.createElement("span");
           if (st.state === "online") {
@@ -2118,30 +2380,54 @@
             statusPill.className = "pill pill-off";
             statusPill.textContent = "待检测";
           }
+          prevTop.appendChild(osChip);
+          prevTop.appendChild(statusPill);
 
-          top.appendChild(info);
-          top.appendChild(statusPill);
-
-          const tags = document.createElement("div");
-          tags.className = "dev-tags";
-          [dev.os, dev.mode === "relay" ? "VPS 中继" : "直连", st.info].forEach((t) => {
-            const sp = document.createElement("span");
-            sp.className = "tag";
-            sp.textContent = t;
-            tags.appendChild(sp);
+          const prevBottom = document.createElement("div");
+          prevBottom.className = "dev-preview-bottom";
+          [dev.mode === "relay" ? "公网中继" : "局域网直连", "4K 144Hz", st.info].filter(Boolean).forEach((txt) => {
+            const chip = document.createElement("span");
+            chip.className = "dev-preview-chip";
+            chip.textContent = txt;
+            prevBottom.appendChild(chip);
           });
+
+          preview.appendChild(prevTop);
+          preview.appendChild(prevBottom);
+
+          const body = document.createElement("div");
+          body.className = "dev-body";
+
+          const top = document.createElement("div");
+          top.className = "dev-top";
+          const info = document.createElement("div");
+          info.className = "dev-info";
+          const textWrap = document.createElement("div");
+          textWrap.style.minWidth = "0";
+          const nameEl = document.createElement("div");
+          nameEl.className = "dev-name";
+          nameEl.textContent = dev.name;
+          const addrEl = document.createElement("div");
+          addrEl.className = "dev-addr mono";
+          addrEl.textContent = dev.mode === "relay" ? `ID: ${dev.deviceId} · ${dev.addr}` : dev.addr;
+          addrEl.title = addrEl.textContent;
+          textWrap.appendChild(nameEl);
+          textWrap.appendChild(addrEl);
+          info.appendChild(textWrap);
+          top.appendChild(info);
 
           const actions = document.createElement("div");
           actions.className = "dev-actions";
 
           const btnConn = document.createElement("button");
           btnConn.className = "btn uu-gradient btn-connect";
-          btnConn.textContent = "立即连接";
+          btnConn.textContent = "进入桌面";
           btnConn.addEventListener("click", () => connectToDeviceWithPrompt(dev, false));
 
           const btnFiles = document.createElement("button");
           btnFiles.className = "btn btn-secondary";
-          btnFiles.style.padding = "8px 10px";
+          btnFiles.style.padding = "7px 10px";
+          btnFiles.style.fontSize = "12px";
           btnFiles.textContent = "文件";
           btnFiles.addEventListener("click", () => {
             switchTab("files");
@@ -2156,7 +2442,7 @@
 
           const btnDel = document.createElement("button");
           btnDel.className = "btn btn-ghost";
-          btnDel.style.color = "#fb7185";
+          btnDel.style.color = "var(--danger)";
           btnDel.textContent = "删除";
           btnDel.addEventListener("click", () => {
             devices = devices.filter((x) => x.id !== dev.id);
@@ -2169,7 +2455,7 @@
           if (dev.mac) {
             const btnWol = document.createElement("button");
             btnWol.className = "btn btn-ghost";
-            btnWol.style.color = "var(--uu-green)";
+            btnWol.style.color = "var(--uu-blue)";
             btnWol.textContent = "开机";
             btnWol.title = `WOL 远程唤醒 (${dev.mac})`;
             btnWol.addEventListener("click", () => wakeDeviceByMac(dev));
@@ -2179,9 +2465,11 @@
           actions.appendChild(btnEdit);
           actions.appendChild(btnDel);
 
-          card.appendChild(top);
-          card.appendChild(tags);
-          card.appendChild(actions);
+          body.appendChild(top);
+          body.appendChild(actions);
+
+          card.appendChild(preview);
+          card.appendChild(body);
           grid.appendChild(card);
         });
 
@@ -3599,6 +3887,8 @@
           liveEl.classList.add("hidden");
           toggleBtn.classList.add("hidden");
           if (relayStatusPill) relayStatusPill.classList.add("hidden");
+          const homeStripOff = $("home-local-strip");
+          if (homeStripOff) homeStripOff.classList.add("hidden");
 
           if (inTauri && tauriBootPolling) {
             bootEl.classList.remove("hidden");
@@ -3655,6 +3945,12 @@
         $("toggle-local-pwd-btn").textContent = localPwdVisible ? "隐藏" : "显示";
         if (!originInfo) {
           $("sidebar-status-desc").textContent = `本机 ID: ${formattedId}`;
+        }
+        const homeStrip = $("home-local-strip");
+        if (homeStrip) {
+          homeStrip.classList.remove("hidden");
+          $("home-local-id").textContent = formattedId;
+          $("home-local-pwd").textContent = localPwdVisible ? (localHostInfo.password || "---") : "••••••••";
         }
 
         const srcMap = { temporary: "· 临时验证码", saved: "· 固定密码", generated: "· 自动生成", cli: "· 启动指定" };
@@ -3866,7 +4162,7 @@
         if (mode === "relay" && relayUrl) {
           settings.relayUrl = relayUrl;
           if (relayToken) settings.relayToken = relayToken;
-          saveStorage();
+          saveSettings();
           populateSettingsForm();
         }
         showToast("正在重启内置被控端...");
@@ -4739,11 +5035,48 @@
       $("chat-send-btn").addEventListener("click", sendChatMessage);
       $("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendChatMessage(); });
 
+      // Theme Switcher (Latest NetEase UU Light Blue-White <-> Dark Night)
+      function applyTheme(themeName) {
+        const isDark = themeName === "dark";
+        document.documentElement.dataset.theme = isDark ? "dark" : "light";
+        const btn = $("theme-toggle-btn");
+        if (btn) btn.textContent = isDark ? "☀️ 切换纯净蓝白" : "🌙 切换深色极夜";
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", isDark ? "#0f1729" : "#1677ff");
+      }
+
+      $("theme-toggle-btn").addEventListener("click", () => {
+        settings.theme = settings.theme === "dark" ? "light" : "dark";
+        saveSettings();
+        applyTheme(settings.theme);
+      });
+
+      // Home Local Host Strip Quick Actions
+      $("home-copy-id-btn").addEventListener("click", () => {
+        if (localHostInfo) copyTextWithToast(localHostInfo.device_id, "本机设备 ID");
+      });
+      $("home-copy-pwd-btn").addEventListener("click", () => {
+        if (localHostInfo) copyTextWithToast(localHostInfo.password, "访问验证码");
+      });
+      $("home-copy-code-btn").addEventListener("click", () => {
+        if (localHostInfo) copyTextWithToast(localHostInfo.connect_code, "一键连接口令");
+      });
+      $("home-goto-assist-btn").addEventListener("click", () => switchTab("assist"));
+
+      // NetEase UU Latest Shortcut: Alt+G toggles Mini Window (PiP)
+      window.addEventListener("keydown", (e) => {
+        if (e.altKey && (e.key === "g" || e.key === "G") && sess.authed) {
+          e.preventDefault();
+          setPipMode(!sess.isPip);
+        }
+      });
+
       if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
         navigator.serviceWorker.register("./sw.js").catch(() => {});
       }
 
       loadStorage();
+      applyTheme(settings.theme || "light");
       populateSettingsForm();
       renderDevices();
       detectSameOriginServer();

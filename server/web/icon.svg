@@ -1,11 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#00d8a6"/>
-      <stop offset="100%" stop-color="#00b8d9"/>
+    <linearGradient id="uuBlue" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1677ff" />
+      <stop offset="100%" stop-color="#00b4ff" />
     </linearGradient>
   </defs>
-  <rect width="256" height="256" rx="56" fill="#0b0f17"/>
-  <rect x="24" y="24" width="208" height="208" rx="44" fill="url(#g)"/>
-  <text x="128" y="156" text-anchor="middle" font-family="-apple-system,Segoe UI,Arial,sans-serif" font-size="96" font-weight="900" fill="#041314">OD</text>
+  <rect width="128" height="128" rx="30" fill="url(#uuBlue)" />
+  <rect x="24" y="28" width="80" height="54" rx="10" fill="none" stroke="#ffffff" stroke-width="8" />
+  <path d="M46 98h36M64 82v16" stroke="#ffffff" stroke-width="8" stroke-linecap="round" />
+  <path d="M46 47l11 9-11 9M65 65h16" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
 </svg>

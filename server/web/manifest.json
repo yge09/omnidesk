@@ -3,9 +3,8 @@
   "short_name": "OmniDesk",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#0b0f17",
-  "theme_color": "#00d8a6",
-  "orientation": "any",
+  "background_color": "#f4f7fc",
+  "theme_color": "#1677ff",
   "icons": [
     {
       "src": "./icon.svg",
