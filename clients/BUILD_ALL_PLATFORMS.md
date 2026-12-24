@@ -2,6 +2,19 @@
 
 本工程采用 **一套零外部 CDN 依赖的响应式前端 (`ui/`) + 多端原生壳**，已真实对接 `OmniDesk v2` 的 WebRTC / JPEG 视频流、键鼠触控、双向分片文件传输与远程终端协议，可构建 Windows、macOS、Linux、Android、iOS 五端客户端。
 
+## 0. 推荐：GitHub Actions 全平台云端自动编译发布（零本地环境）
+
+仓库已内置 [`.github/workflows/release-clients.yml`](../.github/workflows/release-clients.yml)，支持一键在云端自动编译 **Windows (`.exe`/`.msi`)**、**macOS Universal (`.dmg`)**、**Linux (`.AppImage`/`.deb`)** 与 **Android (`.apk`)** 并发布到 GitHub Releases：
+
+- **方式 A（打 Tag 自动发版）**：
+  ```bash
+  git tag v2.2.0
+  git push origin v2.2.0
+  ```
+- **方式 B（网页手动触发）**：打开 GitHub 仓库 → **Actions** → 选择 **Release Multi-Platform Clients** → 点击 **Run workflow**（留空 `release_tag` 仅生成 Actions Artifacts，填写如 `v2.2.0` 则同步发布到 Releases）。
+
+> Android 默认使用调试签名以保证开箱可安装；如需正式签名发布，可在仓库 **Settings → Secrets → Actions** 中配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。
+
 ## 1. 零编译原生桌面客户端（Windows / macOS / Linux 立即可用）
 
 使用 `pywebview` 以系统原生 WebView 窗口启动，无需安装 Rust 或 Node.js：

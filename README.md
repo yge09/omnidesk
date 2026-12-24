@@ -59,3 +59,14 @@ python3 host_agent.py \
 ```
 
 Nginx / 宝塔反代配置、Coturn TURN 穿透及多端打包详情请查阅 [`docs/部署与使用手册.md`](docs/部署与使用手册.md) 与 [`clients/BUILD_ALL_PLATFORMS.md`](clients/BUILD_ALL_PLATFORMS.md)。
+
+### 3. 全平台客户端自动打包发布（GitHub Actions）
+
+推送版本标签即可自动编译 **Windows / macOS (Universal) / Linux** Tauri 安装包与 **Android APK** 并发布到 **Releases**：
+
+```bash
+git tag v2.2.0
+git push origin v2.2.0
+```
+
+也可以在仓库的 **Actions → Release Multi-Platform Clients → Run workflow** 中手动触发编译。

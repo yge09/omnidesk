@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Server Tests & UI Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run server unit tests & Python compile check
+        working-directory: server
+        run: |
+          python -m py_compile *.py ../clients/desktop-pywebview/desktop_client.py
+          python -m unittest discover -s tests -v
+
+      - name: Validate JSON, UI sync, and JS syntax
+        run: |
+          python - <<'EOF'
+          import json, re
+          from pathlib import Path
+
+          root = Path(".")
+          for jf in sorted(root.rglob("*.json")):
+              json.loads(jf.read_text(encoding="utf-8"))
+
+          ui = (root / "clients/ui/index.html").read_text(encoding="utf-8")
+          web = (root / "server/web/index.html").read_text(encoding="utf-8")
+          assert ui == web, "clients/ui/index.html and server/web/index.html must stay in sync"
+
+          m = re.search(r"<script>(.*?)</script>", ui, re.S)
+          assert m, "Missing <script> block in index.html"
+          Path("/tmp/omnidesk_ui_check.js").write_text(m.group(1), encoding="utf-8")
+          print("JSON and UI sync checks passed")
+          EOF
+          node --check /tmp/omnidesk_ui_check.js
+          node --check clients/ui/sw.js

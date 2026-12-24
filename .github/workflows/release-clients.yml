@@ -1,0 +1,238 @@
+name: Release Multi-Platform Clients
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "可选：填写标签名（如 v2.2.0）将同步发布到 Releases；留空则仅编译并在 Actions Artifacts 中下载"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Verify Server & UI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        working-directory: server
+        run: |
+          python -m py_compile *.py ../clients/desktop-pywebview/desktop_client.py
+          python -m unittest discover -s tests -v
+
+  build-desktop:
+    name: Build Tauri (${{ matrix.label }})
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x64
+            os: windows-latest
+            rust_targets: ""
+            tauri_args: "--bundles nsis,msi"
+          - label: macos-universal
+            os: macos-latest
+            rust_targets: "aarch64-apple-darwin x86_64-apple-darwin"
+            tauri_args: "--target universal-apple-darwin --bundles dmg"
+          - label: linux-x64
+            os: ubuntu-22.04
+            rust_targets: ""
+            tauri_args: "--bundles deb,appimage"
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: clients/desktop-tauri/src-tauri -> target
+
+      - name: Install Linux Tauri Dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Install Tauri CLI
+        working-directory: clients/desktop-tauri
+        run: npm install
+
+      - name: Build Tauri Bundles
+        working-directory: clients/desktop-tauri
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npm run tauri -- build ${{ matrix.tauri_args }}
+
+      - name: Collect Desktop Installers
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          BUNDLE_ROOT="clients/desktop-tauri/src-tauri/target"
+
+          if [[ "${{ matrix.label }}" == "windows-x64" ]]; then
+            EXE=$(find "$BUNDLE_ROOT" -path "*/bundle/nsis/*.exe" | head -n 1)
+            MSI=$(find "$BUNDLE_ROOT" -path "*/bundle/msi/*.msi" | head -n 1)
+            [[ -n "$EXE" ]] && cp "$EXE" "release-assets/OmniDesk-windows-x64-setup.exe"
+            [[ -n "$MSI" ]] && cp "$MSI" "release-assets/OmniDesk-windows-x64.msi"
+          elif [[ "${{ matrix.label }}" == "macos-universal" ]]; then
+            DMG=$(find "$BUNDLE_ROOT" -path "*/bundle/dmg/*.dmg" | head -n 1)
+            [[ -n "$DMG" ]] && cp "$DMG" "release-assets/OmniDesk-macos-universal.dmg"
+          elif [[ "${{ matrix.label }}" == "linux-x64" ]]; then
+            APPIMG=$(find "$BUNDLE_ROOT" -path "*/bundle/appimage/*.AppImage" | head -n 1)
+            DEB=$(find "$BUNDLE_ROOT" -path "*/bundle/deb/*.deb" | head -n 1)
+            [[ -n "$APPIMG" ]] && cp "$APPIMG" "release-assets/OmniDesk-linux-x64.AppImage"
+            [[ -n "$DEB" ]] && cp "$DEB" "release-assets/OmniDesk-linux-x64.deb"
+          fi
+
+          ls -lh release-assets/
+          test "$(ls -A release-assets)"
+
+      - name: Upload Desktop Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.label }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android APK (Capacitor)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Install Capacitor & Generate Android Project
+        working-directory: clients/mobile-capacitor
+        run: |
+          npm install
+          npx cap add android
+          python3 - <<'EOF'
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          txt = manifest.read_text(encoding="utf-8")
+          if 'android:usesCleartextTraffic' not in txt:
+              txt = txt.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+              manifest.write_text(txt, encoding="utf-8")
+          EOF
+          npx cap sync android
+
+      - name: Build Android APK
+        working-directory: clients/mobile-capacitor/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          mkdir -p ../../../release-assets
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$PWD/release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            cp app/build/outputs/apk/release/app-release.apk ../../../release-assets/OmniDesk-android.apk
+          else
+            # Debug-signed APK installs cleanly on Android devices without requiring custom keystore secrets
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../../../release-assets/OmniDesk-android.apk
+          fi
+          ls -lh ../../../release-assets/
+
+      - name: Upload Android Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: release-assets/OmniDesk-android.apk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-desktop, build-android]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA-256 Checksums
+        working-directory: dist
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Resolve Release Tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: OmniDesk ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## OmniDesk 全平台客户端下载
+
+            | 平台 | 文件 | 说明 |
+            | --- | --- | --- |
+            | **Windows (x64)** | `OmniDesk-windows-x64-setup.exe` / `.msi` | Tauri 2.0 原生桌面安装包 |
+            | **macOS (Apple Silicon + Intel)** | `OmniDesk-macos-universal.dmg` | 通用二进制 `.dmg`（首次打开如遇未签名提示，右键 → 打开） |
+            | **Linux (x64)** | `OmniDesk-linux-x64.AppImage` / `.deb` | 便携 AppImage 或 Debian/Ubuntu 安装包 |
+            | **Android** | `OmniDesk-android.apk` | Capacitor 原生客户端（支持局域网直连与公网中继） |
+
+            校验和见 `SHA256SUMS.txt`。被控端与中继服务端部署说明请查看仓库根目录 `README.md` 与 `docs/部署与使用手册.md`。
+          files: dist/*
