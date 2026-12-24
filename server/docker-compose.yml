@@ -1,0 +1,23 @@
+services:
+  omnidesk-relay:
+    build: .
+    container_name: omnidesk-relay
+    restart: unless-stopped
+    environment:
+      # 强烈建议设置随机强密钥，被控端启动时传入相同的 --relay-token 或 OMNIDESK_RELAY_TOKEN
+      OMNIDESK_RELAY_TOKEN: "${OMNIDESK_RELAY_TOKEN:-}"
+    ports:
+      - "127.0.0.1:8765:8765"
+
+  # 可选：若两端处于严格对称型 NAT，取消下方注释部署自建 Coturn TURN 服务器
+  # coturn:
+  #   image: coturn/coturn:latest
+  #   container_name: omnidesk-coturn
+  #   restart: unless-stopped
+  #   network_mode: host
+  #   command:
+  #     - "--listening-port=3478"
+  #     - "--realm=remote.example.com"
+  #     - "--user=omnidesk:ChangeThisStrongSecret"
+  #     - "--lt-cred-mech"
+  #     - "--no-cli"

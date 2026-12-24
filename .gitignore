@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Tauri / Capacitor
+node_modules/
+dist/
+target/
+clients/mobile-capacitor/android/
+clients/mobile-capacitor/ios/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Runtime & Temp files
+*.part
+*.log
+.env

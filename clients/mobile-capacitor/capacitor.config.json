@@ -1,0 +1,9 @@
+{
+  "appId": "com.omnidesk.client",
+  "appName": "OmniDesk",
+  "webDir": "../ui",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}

@@ -1,0 +1,3157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#00d8a6" />
+  <title>OmniDesk · 跨平台远程控制客户端</title>
+  <link rel="manifest" href="./manifest.json" />
+  <style>
+    :root {
+      --bg-base: #0b0f17;
+      --bg-sidebar: #0e1420;
+      --bg-panel: #131b29;
+      --bg-card: #161f2e;
+      --bg-card-hover: #1c283d;
+      --bg-input: #0a0f18;
+      --border: #243044;
+      --border-soft: #1c2638;
+      --text: #f1f5f9;
+      --text-dim: #94a3b8;
+      --text-muted: #64748b;
+      --uu-green: #00d8a6;
+      --uu-cyan: #00b8d9;
+      --uu-green-dim: rgba(0, 216, 166, 0.14);
+      --danger: #f43f5e;
+      --warn: #f59e0b;
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg-base);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      overflow: hidden;
+    }
+
+    button, input, select { font-family: inherit; color: inherit; }
+    button { cursor: pointer; border: none; background: transparent; }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #2d3b52; border-radius: 99px; }
+
+    .hidden { display: none !important; }
+
+    .uu-gradient {
+      background: linear-gradient(135deg, var(--uu-green) 0%, var(--uu-cyan) 100%);
+      color: #041314;
+      font-weight: 700;
+    }
+    .uu-gradient:hover { filter: brightness(1.06); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+      white-space: nowrap;
+    }
+    .btn-secondary {
+      background: #1b2537;
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .btn-secondary:hover { background: #243249; }
+
+    .btn-ghost {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border-soft);
+      color: var(--text);
+      padding: 5px 9px;
+      font-size: 12px;
+      border-radius: 8px;
+    }
+    .btn-ghost:hover { background: rgba(255, 255, 255, 0.12); }
+    .btn-ghost.active { background: var(--uu-green-dim); color: var(--uu-green); border-color: rgba(0, 216, 166, 0.4); }
+
+    .btn-danger {
+      background: rgba(244, 63, 94, 0.9);
+      color: #fff;
+      padding: 5px 12px;
+      font-size: 12px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .btn-danger:hover { background: #f43f5e; }
+
+    .input, .select {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    .input:focus, .select:focus { border-color: var(--uu-green); }
+
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+
+    /* Main Shell Layout */
+    #app-shell {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 230px;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border-soft);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 18px 16px 16px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .brand-logo {
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      font-weight: 900;
+      box-shadow: 0 0 22px rgba(0, 216, 166, 0.25);
+      flex-shrink: 0;
+    }
+    .brand-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+    .brand-sub { font-size: 11px; color: var(--uu-green); }
+
+    .nav-list {
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-dim);
+      border-left: 3px solid transparent;
+      text-align: left;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav-item:hover { background: var(--bg-card); color: var(--text); }
+    .nav-item.active {
+      background: linear-gradient(90deg, rgba(0, 216, 166, 0.18) 0%, rgba(0, 216, 166, 0.03) 100%);
+      color: #00e8b2;
+      border-left-color: var(--uu-green);
+      font-weight: 600;
+    }
+    .nav-item svg { width: 17px; height: 17px; flex-shrink: 0; }
+
+    .sidebar-status {
+      margin: 12px;
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--uu-green);
+    }
+    .dot.warn { background: var(--warn); }
+    .dot.off { background: var(--text-muted); }
+
+    /* Main Content */
+    .main-area {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px 28px;
+      background: var(--bg-base);
+    }
+
+    .page-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .page-title { margin: 0; font-size: 20px; font-weight: 700; }
+    .page-sub { margin: 3px 0 0; font-size: 12px; color: var(--text-dim); }
+    .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    .card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+
+    .quick-banner {
+      background: linear-gradient(135deg, rgba(0, 216, 166, 0.11), rgba(0, 184, 217, 0.06));
+      border: 1px solid rgba(0, 216, 166, 0.35);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      margin-bottom: 18px;
+    }
+    .quick-banner-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .quick-banner-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .quick-banner-form .input { flex: 1; min-width: 170px; }
+
+    /* Device Grid */
+    .device-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 14px;
+    }
+    .device-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .device-card:hover { background: var(--bg-card-hover); border-color: #32445f; }
+    .dev-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .dev-info { display: flex; align-items: center; gap: 11px; min-width: 0; }
+    .dev-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      background: var(--bg-base);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--uu-green);
+      flex-shrink: 0;
+    }
+    .dev-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dev-addr { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .pill-ok { background: var(--uu-green-dim); color: var(--uu-green); }
+    .pill-off { background: rgba(100, 116, 139, 0.2); color: var(--text-dim); }
+    .pill-warn { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+
+    .dev-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+    .tag {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--bg-base);
+      border: 1px solid var(--border-soft);
+      color: var(--text-dim);
+    }
+    .dev-actions { display: flex; align-items: center; gap: 8px; }
+    .dev-actions .btn-connect { flex: 1; }
+
+    .empty-state {
+      text-align: center;
+      padding: 46px 20px;
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      color: var(--text-dim);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+      max-width: 960px;
+    }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 5px; }
+
+    .code-box {
+      background: var(--bg-input);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 11px;
+      color: #cbd5e1;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      margin: 6px 0 10px;
+    }
+
+    /* File Hub & Drawers */
+    .file-panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      max-width: 980px;
+    }
+    .file-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border);
+    }
+    .file-list { max-height: 55vh; overflow-y: auto; }
+    .file-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border-soft);
+      font-size: 13px;
+    }
+    .file-row:hover { background: rgba(255, 255, 255, 0.04); }
+    .file-row-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; cursor: pointer; }
+    .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-meta { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+    .file-row-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .mini-act {
+      padding: 3px 6px;
+      border-radius: 6px;
+      font-size: 11px;
+      color: var(--text-dim);
+      background: rgba(255, 255, 255, 0.05);
+    }
+    .mini-act:hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+    .mini-act.del:hover { background: rgba(244, 63, 94, 0.22); color: #fda4af; }
+
+    .progress-wrap {
+      padding: 10px 14px;
+      background: var(--bg-input);
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .progress-bar {
+      width: 100%;
+      height: 6px;
+      background: #1e293b;
+      border-radius: 99px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--uu-green), var(--uu-cyan));
+      transition: width 0.12s;
+    }
+
+    /* Settings */
+    .settings-card { max-width: 740px; display: flex; flex-direction: column; gap: 16px; }
+    .setting-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .setting-row:last-of-type { border-bottom: none; padding-bottom: 0; }
+    .setting-row .select { width: auto; min-width: 185px; }
+
+    /* Mobile Bottom Nav */
+    .mobile-nav {
+      display: none;
+      background: var(--bg-sidebar);
+      border-top: 1px solid var(--border-soft);
+      padding: 6px 4px;
+      grid-template-columns: repeat(4, 1fr);
+      flex-shrink: 0;
+    }
+    .mob-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      padding: 4px;
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+    .mob-btn.active { color: var(--uu-green); font-weight: 600; }
+    .mob-btn svg { width: 18px; height: 18px; }
+
+    /* FULLSCREEN REMOTE SESSION OVERLAY */
+    #session-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: #03060c;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .session-capsule-wrap {
+      display: flex;
+      justify-content: center;
+      padding: 7px 10px;
+      background: #0b101b;
+      border-bottom: 1px solid var(--border-soft);
+      z-index: 30;
+    }
+    .session-capsule {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: rgba(18, 27, 42, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+    .session-capsule select {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 8px;
+      font-size: 11px;
+      color: var(--text);
+      outline: none;
+    }
+    .cap-btn {
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: #1b2638;
+      color: var(--text);
+      font-size: 11px;
+      font-weight: 500;
+    }
+    .cap-btn:hover { background: #293852; }
+    .cap-btn.active { background: var(--uu-green-dim); color: var(--uu-green); }
+    .cap-btn.warn-on { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
+
+    .session-body { flex: 1; display: flex; position: relative; overflow: hidden; min-height: 0; }
+
+    #stage {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #02050a;
+      position: relative;
+      overflow: hidden;
+      touch-action: none;
+      user-select: none;
+    }
+    #webrtc-video, #screen-img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      user-select: none;
+      -webkit-user-drag: none;
+      cursor: crosshair;
+      display: none;
+    }
+    #stage.view-only #webrtc-video,
+    #stage.view-only #screen-img { cursor: default; }
+
+    .stage-status {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      color: var(--text-dim);
+      pointer-events: none;
+      font-size: 13px;
+    }
+
+    .info-popover {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      z-index: 35;
+      width: 280px;
+      background: rgba(15, 23, 38, 0.96);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 12px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+    }
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 0;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .info-row:last-child { border-bottom: none; }
+
+    .drawer {
+      width: 390px;
+      max-width: 94vw;
+      background: #0d1421;
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      z-index: 25;
+      flex-shrink: 0;
+    }
+    .drawer-head {
+      padding: 10px 13px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    #term-output {
+      flex: 1;
+      padding: 12px;
+      overflow-y: auto;
+      font-size: 12px;
+      background: #070b12;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .term-cmd { color: var(--uu-green); margin-top: 8px; }
+    .term-out { color: #e2e8f0; margin: 2px 0; }
+    .term-err { color: #fda4af; margin: 2px 0; }
+    .term-quick {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      padding: 6px 10px;
+      background: #0a0f18;
+      border-top: 1px solid var(--border-soft);
+    }
+    .term-input-bar {
+      padding: 9px 10px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 6px;
+      background: #0b101b;
+    }
+
+    .upload-dropzone {
+      margin: 8px 12px;
+      padding: 10px;
+      border: 1px dashed rgba(0, 216, 166, 0.45);
+      border-radius: 10px;
+      background: rgba(0, 216, 166, 0.05);
+      color: var(--uu-green);
+      text-align: center;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .upload-dropzone.dragover { background: rgba(0, 216, 166, 0.16); border-color: var(--uu-green); }
+
+    .shortcut-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 10px;
+      background: #0b101b;
+      border-top: 1px solid var(--border-soft);
+      z-index: 30;
+    }
+    .shortcut-bar .input {
+      flex: 1;
+      min-width: 140px;
+      padding: 5px 9px;
+      font-size: 12px;
+    }
+
+    /* Floating Mini-Window (Live PiP) */
+    #pip-window {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      width: 320px;
+      max-width: 90vw;
+      z-index: 70;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid rgba(0, 216, 166, 0.55);
+      background: #0a0f18;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+    .pip-head {
+      padding: 7px 10px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+    #pip-stage {
+      width: 100%;
+      height: 180px;
+      background: #02050a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: rgba(0, 0, 0, 0.72);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.6);
+    }
+    .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .modal-head h2 { margin: 0; font-size: 16px; }
+
+    #toast {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 100;
+      padding: 10px 14px;
+      border-radius: 11px;
+      background: var(--bg-card);
+      border: 1px solid rgba(0, 216, 166, 0.5);
+      font-size: 12px;
+      color: var(--text);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+      max-width: 360px;
+    }
+
+    @media (max-width: 768px) {
+      #app-shell { flex-direction: column; }
+      .sidebar { display: none; }
+      .mobile-nav { display: grid; }
+      .main-area { padding: 16px; }
+      .drawer { position: absolute; inset: 0 0 0 auto; width: 100%; max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar">
+      <div>
+        <div class="brand">
+          <div class="brand-logo uu-gradient">OD</div>
+          <div>
+            <div class="brand-title">OmniDesk v2.2</div>
+            <div class="brand-sub">WebRTC · 文件 · 剪贴板 · 终端</div>
+          </div>
+        </div>
+        <nav class="nav-list">
+          <button class="nav-item active" data-tab="devices">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            <span>我的设备</span>
+          </button>
+          <button class="nav-item" data-tab="assist">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>快速连接</span>
+          </button>
+          <button class="nav-item" data-tab="files">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span>文件管理</span>
+          </button>
+          <button class="nav-item" data-tab="settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>连接设置</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-status">
+        <div class="status-row">
+          <span style="color: var(--text-dim);">当前运行模式</span>
+          <span id="sidebar-status-pill" class="pill pill-ok"><span class="dot"></span>就绪</span>
+        </div>
+        <div id="sidebar-status-desc" style="color: #cbd5e1; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+          独立客户端模式
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Area -->
+    <main class="main-area">
+      <!-- TAB 1: DEVICES -->
+      <section id="view-devices" class="tab-view">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">我的设备</h1>
+            <p class="page-sub">管理局域网、Tailscale 或自建 VPS 中继设备，支持 WebRTC 低延迟、智能帧去重与自适应画质</p>
+          </div>
+          <div class="header-actions">
+            <input id="device-search" class="input" type="text" placeholder="搜索设备名或地址..." style="width: 185px;" />
+            <select id="os-filter" class="select" style="width: auto;">
+              <option value="all">全部系统</option>
+              <option value="macOS">macOS</option>
+              <option value="Windows">Windows</option>
+              <option value="Linux">Linux</option>
+            </select>
+            <button id="refresh-devices-btn" class="btn btn-secondary">检测状态</button>
+            <button id="open-add-device-btn" class="btn uu-gradient">+ 添加设备</button>
+          </div>
+        </div>
+
+        <div id="origin-banner" class="quick-banner hidden">
+          <div class="quick-banner-head">
+            <div>
+              <strong id="origin-title" style="font-size: 14px;">已检测到当前 OmniDesk 服务</strong>
+              <div id="origin-subtitle" style="font-size: 12px; color: var(--text-dim); margin-top: 2px;"></div>
+            </div>
+            <span id="origin-badge" class="pill pill-ok">直连模式</span>
+          </div>
+          <div class="quick-banner-form">
+            <input id="origin-device-id" class="input hidden" type="text" placeholder="输入目标设备 ID（中继模式）" />
+            <input id="origin-password" class="input" type="password" placeholder="输入被控端访问密码" />
+            <button id="origin-connect-btn" class="btn uu-gradient">连接此设备</button>
+            <button id="origin-files-btn" class="btn btn-secondary">仅管文件</button>
+          </div>
+          <div id="origin-online-hint" class="hidden" style="margin-top: 8px; font-size: 11px; color: var(--text-dim);"></div>
+        </div>
+
+        <div id="device-grid" class="device-grid"></div>
+      </section>
+
+      <!-- TAB 2: QUICK CONNECT / ASSIST -->
+      <section id="view-assist" class="tab-view hidden">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">快速连接 / 远程协助</h1>
+            <p class="page-sub">直接输入被控端地址（或中继地址 + 设备 ID）与密码发起连接，支持一键保存设备</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3 style="margin: 0 0 14px; font-size: 15px;">发起实时连接</h3>
+            <div class="field">
+              <label>连接模式</label>
+              <select id="assist-mode" class="select">
+                <option value="direct">直连模式（局域网 / Tailscale）</option>
+                <option value="relay">VPS 中继模式</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>服务端地址</label>
+              <input id="assist-url" class="input mono" type="text" placeholder="例如 192.168.1.10:8765 或 https://remote.example.com" />
+            </div>
+            <div class="field hidden" id="assist-devid-wrap">
+              <label>目标设备 ID</label>
+              <input id="assist-device-id" class="input mono" type="text" placeholder="被控端启动时的 --device-id" />
+            </div>
+            <div class="field">
+              <label>访问密码</label>
+              <input id="assist-password" class="input" type="password" placeholder="输入被控端密码" />
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin: 12px 0 14px;">
+              <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); cursor: pointer;">
+                <input id="assist-save-cb" type="checkbox" /> 同时保存到「我的设备」
+              </label>
+            </div>
+            <button id="assist-connect-btn" class="btn uu-gradient" style="width: 100%; padding: 10px;">立即连接远程桌面</button>
+          </div>
+
+          <div class="card">
+            <h3 style="margin: 0 0 10px; font-size: 15px;">在被控端快速启动</h3>
+            <p style="font-size: 12px; color: var(--text-dim); margin: 0 0 10px;">
+              在需要被控制的 Windows / macOS / Linux 电脑上运行以下命令，再从左侧填入地址和密码连接：
+            </p>
+            <div style="font-size: 12px; font-weight: 600; color: var(--uu-green);">1. 局域网 / Tailscale 直连</div>
+            <pre id="cmd-direct" class="code-box mono">python3 host_agent.py --direct --host 0.0.0.0 --port 8765 --password "YourStrongPassword" --file-root "$HOME"</pre>
+            <button class="btn btn-ghost copy-cmd-btn" data-target="cmd-direct">复制直连命令</button>
+
+            <div style="font-size: 12px; font-weight: 600; color: var(--uu-green); margin-top: 14px;">2. 公网 VPS 中继（带 Token 鉴权）</div>
+            <pre id="cmd-relay" class="code-box mono">python3 host_agent.py --relay wss://remote.example.com/ws/host --relay-token "YourRelayToken" --device-id my-pc --password "YourStrongPassword"</pre>
+            <button class="btn btn-ghost copy-cmd-btn" data-target="cmd-relay">复制中继命令</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: STANDALONE FILE MANAGER HUB -->
+      <section id="view-files" class="tab-view hidden">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">跨端文件管理</h1>
+            <p class="page-sub">支持多文件队列上传、下载、新建文件夹、重命名、删除与 SHA-256 校验，无需开启视频流</p>
+          </div>
+          <div class="header-actions">
+            <select id="hub-device-select" class="select" style="width: auto; min-width: 210px;"></select>
+            <button id="hub-connect-btn" class="btn uu-gradient">连接目录</button>
+            <button id="hub-disconnect-btn" class="btn btn-secondary hidden">断开</button>
+          </div>
+        </div>
+
+        <div class="file-panel">
+          <div class="file-toolbar">
+            <div style="display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1;">
+              <button id="hub-up-btn" class="btn btn-ghost" disabled>上级</button>
+              <button id="hub-refresh-btn" class="btn btn-ghost" disabled>刷新</button>
+              <button id="hub-mkdir-btn" class="btn btn-ghost" disabled>新建文件夹</button>
+              <span id="hub-path-label" class="mono" style="font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">未连接</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <input id="hub-filter-input" class="input" type="text" placeholder="筛选当前目录..." style="width: 150px; padding: 6px 10px; font-size: 12px;" />
+              <label id="hub-upload-label" class="btn uu-gradient" style="opacity: 0.45; pointer-events: none; padding: 6px 12px; font-size: 12px;">
+                上传文件（可多选）
+                <input id="hub-upload-input" type="file" multiple class="hidden" />
+              </label>
+            </div>
+          </div>
+          <div id="hub-progress-box" class="progress-wrap hidden">
+            <div style="display: flex; justify-content: space-between;">
+              <span id="hub-progress-text" style="color: var(--uu-green);">准备传输...</span>
+              <span id="hub-progress-pct" class="mono">0%</span>
+            </div>
+            <div class="progress-bar"><div id="hub-progress-bar" class="progress-fill"></div></div>
+          </div>
+          <div id="hub-file-list" class="file-list">
+            <div style="padding: 36px 16px; text-align: center; color: var(--text-dim); font-size: 13px;">
+              请选择一个已保存的设备并点击「连接目录」，或在远程桌面会话中打开文件抽屉
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SETTINGS -->
+      <section id="view-settings" class="tab-view hidden">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">连接与画质设置</h1>
+            <p class="page-sub">配置持久化在本地，并支持 JSON 一键备份/迁移设备列表到其他平台客户端</p>
+          </div>
+        </div>
+
+        <div class="card settings-card">
+          <div class="setting-row">
+            <div>
+              <div style="font-weight: 600;">优先传输协议</div>
+              <div style="font-size: 12px; color: var(--text-dim);">WebRTC 低延迟视频流，失败或未安装 aiortc 时自动回退智能 JPEG</div>
+            </div>
+            <select id="setting-transport" class="select">
+              <option value="webrtc">WebRTC 低延迟（推荐）</option>
+              <option value="jpeg">JPEG 智能省流模式</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div style="font-weight: 600;">默认帧率上限</div>
+              <div style="font-size: 12px; color: var(--text-dim);">画面静止时自动跳过编码，动态操作按此上限推送</div>
+            </div>
+            <select id="setting-fps" class="select">
+              <option value="10">10 FPS（极省流量）</option>
+              <option value="15">15 FPS（弱网推荐）</option>
+              <option value="20">20 FPS（均衡）</option>
+              <option value="30">30 FPS（流畅）</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div style="font-weight: 600;">默认画面缩放比例</div>
+              <div style="font-size: 12px; color: var(--text-dim);">高分屏建议 75%–85% 以降低带宽与编码延迟</div>
+            </div>
+            <select id="setting-scale" class="select">
+              <option value="0.5">50%</option>
+              <option value="0.6">60%</option>
+              <option value="0.75">75%</option>
+              <option value="0.85">85%（推荐）</option>
+              <option value="1.0">100%（原画）</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div style="font-weight: 600;">JPEG 基础画质（≥85 启用 4:4:4 文字锐化）</div>
+              <div style="font-size: 12px; color: var(--text-dim);">在 JPEG 模式下控制压缩质量与色度采样</div>
+            </div>
+            <select id="setting-quality" class="select">
+              <option value="45">45（省流 4:2:0）</option>
+              <option value="65">65（均衡 4:2:0）</option>
+              <option value="80">80（高清 4:2:0）</option>
+              <option value="90">90（锐利文字 4:4:4）</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div style="font-weight: 600;">弱网自适应画质</div>
+              <div style="font-size: 12px; color: var(--text-dim);">延迟升高（>130ms）时自动降低 JPEG 质量以保持流畅不卡顿</div>
+            </div>
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;">
+              <input id="setting-adaptive" type="checkbox" checked /> 启用自适应
+            </label>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div style="font-weight: 600;">断线自动重连</div>
+              <div style="font-size: 12px; color: var(--text-dim);">网络闪断后自动尝试指数退避重连（最多 5 次）</div>
+            </div>
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;">
+              <input id="setting-reconnect" type="checkbox" checked /> 启用自动重连
+            </label>
+          </div>
+
+          <div class="field" style="margin: 0;">
+            <label>默认 VPS 中继服务器地址（添加中继设备时自动预填）</label>
+            <input id="setting-relay-url" class="input mono" type="text" placeholder="https://remote.example.com" />
+          </div>
+
+          <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-top: 4px;">
+            <div style="display: flex; gap: 8px;">
+              <button id="export-config-btn" class="btn btn-secondary">导出设备列表 JSON</button>
+              <label class="btn btn-secondary" style="cursor: pointer;">
+                导入设备列表
+                <input id="import-config-input" type="file" accept="application/json,.json" class="hidden" />
+              </label>
+            </div>
+            <button id="save-settings-btn" class="btn uu-gradient">保存设置</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="mobile-nav">
+      <button class="mob-btn active" data-tab="devices">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        <span>设备</span>
+      </button>
+      <button class="mob-btn" data-tab="assist">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        <span>连接</span>
+      </button>
+      <button class="mob-btn" data-tab="files">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span>文件</span>
+      </button>
+      <button class="mob-btn" data-tab="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M2 12h3M19 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12"/></svg>
+        <span>设置</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- FULLSCREEN REMOTE SESSION OVERLAY -->
+  <div id="session-overlay" class="hidden">
+    <div class="session-capsule-wrap">
+      <div class="session-capsule">
+        <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
+          <span id="sess-dot" class="dot"></span>
+          <span id="sess-device-name">远端主机</span>
+        </span>
+        <span id="sess-hud" class="pill pill-ok mono">连接中...</span>
+
+        <select id="sess-mode-select" title="传输协议">
+          <option value="webrtc">WebRTC</option>
+          <option value="jpeg">JPEG</option>
+        </select>
+        <select id="sess-monitor-select" title="切换显示器"></select>
+        <select id="sess-fps-select" title="帧率">
+          <option value="10">10 FPS</option>
+          <option value="15">15 FPS</option>
+          <option value="20" selected>20 FPS</option>
+          <option value="30">30 FPS</option>
+        </select>
+        <select id="sess-scale-select" title="缩放比例">
+          <option value="0.5">50%</option>
+          <option value="0.6">60%</option>
+          <option value="0.75">75%</option>
+          <option value="0.85" selected>85%</option>
+          <option value="1.0">100%</option>
+        </select>
+
+        <button id="sess-viewonly-btn" class="cap-btn" title="只读观察，防止误触远端键鼠">只读</button>
+        <button id="sess-screenshot-btn" class="cap-btn" title="保存当前远端画面为 PNG">截屏</button>
+        <button id="sess-info-btn" class="cap-btn" title="查看主机系统状态与链路诊断">诊断</button>
+        <button id="sess-terminal-btn" class="cap-btn">终端</button>
+        <button id="sess-files-btn" class="cap-btn">文件</button>
+        <button id="sess-pip-btn" class="cap-btn">小窗</button>
+        <button id="sess-fullscreen-btn" class="cap-btn">全屏</button>
+        <button id="sess-disconnect-btn" class="btn-danger">断开</button>
+      </div>
+    </div>
+
+    <div class="session-body">
+      <div id="stage">
+        <div id="stage-status" class="stage-status">正在建立加密连接与视频流...</div>
+        <video id="webrtc-video" autoplay playsinline muted></video>
+        <img id="screen-img" alt="Remote Desktop" draggable="false" />
+
+        <!-- Host Diagnostics Popover -->
+        <div id="host-info-popover" class="info-popover hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <strong>主机与链路诊断</strong>
+            <button id="close-info-popover" class="btn-ghost" style="padding: 2px 7px; font-size: 11px;">关闭</button>
+          </div>
+          <div id="host-info-body">正在获取主机状态...</div>
+        </div>
+      </div>
+
+      <!-- In-Session Real Remote Terminal Drawer -->
+      <aside id="sess-terminal-drawer" class="drawer hidden">
+        <div class="drawer-head">
+          <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+            远程终端 <span id="term-cwd-badge" class="mono" style="font-size: 11px; color: var(--text-dim); font-weight: 400;"></span>
+          </span>
+          <div style="display: flex; gap: 5px; flex-shrink: 0;">
+            <button id="clear-term-btn" class="btn-ghost">清空</button>
+            <button id="close-term-btn" class="btn-ghost">关闭</button>
+          </div>
+        </div>
+        <div id="term-output" class="mono"></div>
+        <div class="term-quick">
+          <button class="mini-act term-preset" data-cmd="pwd">pwd</button>
+          <button class="mini-act term-preset" data-cmd="ls -la">ls -la</button>
+          <button class="mini-act term-preset" data-cmd="df -h">df -h</button>
+          <button class="mini-act term-preset" data-cmd="uptime">uptime</button>
+          <button class="mini-act term-preset" data-cmd="whoami">whoami</button>
+        </div>
+        <div class="term-input-bar">
+          <input id="term-input" class="input mono" type="text" placeholder="输入命令回车（支持 ↑/↓ 历史）..." />
+          <button id="term-send-btn" class="btn uu-gradient" style="padding: 7px 12px;">执行</button>
+        </div>
+      </aside>
+
+      <!-- In-Session Real File Manager Drawer -->
+      <aside id="sess-file-drawer" class="drawer hidden">
+        <div class="drawer-head">
+          <span>远程文件管理</span>
+          <div style="display: flex; gap: 5px;">
+            <button id="sess-files-mkdir-btn" class="btn-ghost">新建目录</button>
+            <button id="sess-files-refresh-btn" class="btn-ghost">刷新</button>
+            <button id="close-files-btn" class="btn-ghost">关闭</button>
+          </div>
+        </div>
+        <div class="file-toolbar" style="padding: 7px 10px;">
+          <button id="sess-files-up-btn" class="btn-ghost">上级</button>
+          <span id="sess-current-path" class="mono" style="flex: 1; font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">/</span>
+        </div>
+        <div style="padding: 6px 10px 0;">
+          <input id="sess-file-filter" class="input" type="text" placeholder="筛选当前目录文件..." style="padding: 5px 9px; font-size: 12px;" />
+        </div>
+        <div id="sess-upload-zone" class="upload-dropzone">
+          点击选择或拖拽多个文件到此上传至当前目录
+          <input id="sess-upload-input" type="file" multiple class="hidden" />
+        </div>
+        <div id="sess-progress-box" class="progress-wrap hidden">
+          <div style="display: flex; justify-content: space-between;">
+            <span id="sess-progress-text" style="color: var(--uu-green);">传输中...</span>
+            <span id="sess-progress-pct" class="mono">0%</span>
+          </div>
+          <div class="progress-bar"><div id="sess-progress-bar" class="progress-fill"></div></div>
+        </div>
+        <div id="sess-file-list" class="file-list" style="flex: 1; max-height: none;"></div>
+      </aside>
+    </div>
+
+    <!-- Bottom Shortcut, Two-Way Clipboard & Text Input Bar -->
+    <div class="shortcut-bar">
+      <button class="btn-ghost" data-shortcut="esc">Esc</button>
+      <button class="btn-ghost" data-shortcut="copy">复制</button>
+      <button class="btn-ghost" data-shortcut="paste">粘贴</button>
+      <button class="btn-ghost" data-shortcut="undo">撤销</button>
+      <button class="btn-ghost" data-shortcut="select_all">全选</button>
+      <button class="btn-ghost" data-shortcut="switch_app">切换应用</button>
+      <button class="btn-ghost" data-shortcut="show_desktop">桌面</button>
+      <button class="btn-ghost" data-shortcut="task_mgr">任务管理器</button>
+      <button class="btn-ghost" data-shortcut="lock">锁屏</button>
+      <button class="btn-ghost" data-shortcut="win">Win/Cmd</button>
+      <input id="sess-text-input" class="input" type="text" placeholder="输入文本或双向剪贴板内容..." />
+      <button id="sess-send-text-btn" class="btn uu-gradient" style="padding: 5px 10px; font-size: 12px;">输入文本</button>
+      <button id="sess-send-clip-btn" class="btn-ghost" title="把输入框内容写入远端剪贴板">推送剪贴板</button>
+      <button id="sess-pull-clip-btn" class="btn-ghost" title="读取远端剪贴板内容到本地">拉取剪贴板</button>
+      <button id="sess-clipsync-btn" class="btn-ghost" title="自动监听并双向同步远端剪贴板变化">自动同步</button>
+    </div>
+  </div>
+
+  <!-- FLOATING LIVE MINI-WINDOW (PiP) -->
+  <div id="pip-window" class="hidden">
+    <div class="pip-head">
+      <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
+        <span class="dot"></span>
+        <span id="pip-title">小窗监看</span>
+      </span>
+      <div style="display: flex; gap: 8px;">
+        <button id="pip-restore-btn" style="color: var(--uu-green); font-size: 12px; font-weight: 600;">恢复</button>
+        <button id="pip-close-btn" style="color: #fb7185; font-size: 12px; font-weight: 600;">断开</button>
+      </div>
+    </div>
+    <div id="pip-stage"></div>
+  </div>
+
+  <!-- ADD / EDIT DEVICE MODAL -->
+  <div id="device-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="device-modal-title">添加新设备</h2>
+        <button id="close-device-modal" class="btn-ghost">取消</button>
+      </div>
+      <input id="edit-dev-id" type="hidden" />
+      <div class="field">
+        <label>设备名称</label>
+        <input id="dev-name-input" class="input" type="text" placeholder="例如：办公室主机 / 家中 Mac" />
+      </div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div class="field">
+          <label>操作系统</label>
+          <select id="dev-os-input" class="select">
+            <option value="Windows">Windows</option>
+            <option value="macOS">macOS</option>
+            <option value="Linux">Linux</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>连接模式</label>
+          <select id="dev-mode-input" class="select">
+            <option value="direct">直连（局域网 / Tailscale）</option>
+            <option value="relay">VPS 中继</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label>服务端地址</label>
+        <input id="dev-addr-input" class="input mono" type="text" placeholder="例如 192.168.1.10:8765 或 https://remote.example.com" />
+      </div>
+      <div class="field hidden" id="dev-deviceid-wrap">
+        <label>设备 ID（中继模式）</label>
+        <input id="dev-deviceid-input" class="input mono" type="text" placeholder="与被控端 --device-id 一致" />
+      </div>
+      <div class="field">
+        <label>访问密码（可选，留空则每次连接时输入）</label>
+        <input id="dev-pwd-input" class="input" type="password" placeholder="可选保存至本地" />
+      </div>
+      <button id="save-device-btn" class="btn uu-gradient" style="width: 100%; padding: 10px;">保存设备</button>
+    </div>
+  </div>
+
+  <!-- PASSWORD PROMPT MODAL -->
+  <div id="pwd-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width: 380px;">
+      <div class="modal-head">
+        <h2 id="pwd-modal-title">输入访问密码</h2>
+        <button id="close-pwd-modal" class="btn-ghost">取消</button>
+      </div>
+      <div id="pwd-modal-desc" style="font-size: 12px; color: var(--text-dim); margin-bottom: 12px;"></div>
+      <div class="field">
+        <input id="pwd-modal-input" class="input" type="password" placeholder="请输入被控端访问密码" />
+      </div>
+      <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); margin-bottom: 14px; cursor: pointer;">
+        <input id="pwd-modal-remember" type="checkbox" /> 记住此设备密码到本地
+      </label>
+      <button id="pwd-modal-confirm" class="btn uu-gradient" style="width: 100%; padding: 10px;">连接</button>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const STORAGE_DEVICES = "omnidesk_v2_devices";
+      const STORAGE_SETTINGS = "omnidesk_v2_settings";
+
+      const defaultSettings = {
+        transport: "webrtc",
+        fps: 20,
+        scale: 0.85,
+        quality: 65,
+        adaptiveQuality: true,
+        autoReconnect: true,
+        relayUrl: ""
+      };
+
+      let settings = Object.assign({}, defaultSettings);
+      let devices = [];
+      let originInfo = null;
+      const probeStatus = new Map();
+
+      // --- Session State ---
+      const sess = {
+        ws: null,
+        pc: null,
+        inputDC: null,
+        device: null,
+        password: "",
+        authed: false,
+        manualClose: false,
+        reconnectAttempts: 0,
+        reconnectTimer: null,
+        activeMode: "webrtc",
+        webrtcAvailable: false,
+        terminalEnabled: true,
+        clipboardAvailable: false,
+        clipboardSync: false,
+        viewOnly: false,
+        iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
+        jpegFrames: 0,
+        jpegBytes: 0,
+        lastRtt: "--",
+        lastRttNum: 0,
+        rtcStatsPrevBytes: 0,
+        rtcStatsPrevTs: 0,
+        rtcPathLabel: "WebRTC",
+        rtcBitrateKbps: 0,
+        rtcFps: 0,
+        statsTimer: null,
+        rtcFallbackTimer: null,
+        currentBlobUrl: null,
+        lastMoveSent: 0,
+        isPip: false,
+        remotePath: "",
+        parentPath: "",
+        lastEntries: [],
+        openFilesOnReady: false,
+        uploadQueue: [],
+        pendingUpload: null,
+        downloads: new Map(),
+        termHistory: [],
+        termHistoryIdx: -1
+      };
+
+      // --- Standalone File Hub State ---
+      const hub = {
+        ws: null,
+        device: null,
+        authed: false,
+        remotePath: "",
+        parentPath: "",
+        lastEntries: [],
+        uploadQueue: [],
+        pendingUpload: null,
+        downloads: new Map()
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      function showToast(msg, duration = 2800) {
+        const el = $("toast");
+        el.textContent = msg;
+        el.classList.remove("hidden");
+        clearTimeout(el._timer);
+        el._timer = setTimeout(() => el.classList.add("hidden"), duration);
+      }
+
+      function formatSize(bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+        if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + " MB";
+        return (bytes / 1024 / 1024 / 1024).toFixed(2) + " GB";
+      }
+
+      function loadStorage() {
+        try {
+          const s = localStorage.getItem(STORAGE_SETTINGS);
+          if (s) settings = Object.assign({}, defaultSettings, JSON.parse(s));
+        } catch (_) {}
+        try {
+          const d = localStorage.getItem(STORAGE_DEVICES);
+          if (d) {
+            const parsed = JSON.parse(d);
+            if (Array.isArray(parsed)) devices = parsed;
+          }
+        } catch (_) {}
+      }
+
+      function saveDevices() {
+        try { localStorage.setItem(STORAGE_DEVICES, JSON.stringify(devices)); } catch (_) {}
+      }
+
+      function saveSettings() {
+        try { localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings)); } catch (_) {}
+      }
+
+      function parseEndpoint(rawAddr, mode, deviceId) {
+        let addr = String(rawAddr || "").trim();
+        if (!addr) return null;
+        if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(addr)) {
+          const defaultScheme = (mode === "relay" && !addr.includes(":")) ? "https://" : "http://";
+          addr = defaultScheme + addr;
+        }
+        let u;
+        try { u = new URL(addr); } catch (_) { return null; }
+        const isSecure = u.protocol === "https:" || u.protocol === "wss:";
+        const httpProto = isSecure ? "https:" : "http:";
+        const wsProto = isSecure ? "wss:" : "ws:";
+        const httpBase = `${httpProto}//${u.host}`;
+        let wsUrl = `${wsProto}//${u.host}/ws/client`;
+        if (mode === "relay") {
+          const devId = String(deviceId || "").trim();
+          if (devId) wsUrl += `?device_id=${encodeURIComponent(devId)}`;
+        }
+        return { httpBase, wsUrl, host: u.host };
+      }
+
+      function arrayBufferToBase64(buffer) {
+        const bytes = new Uint8Array(buffer);
+        let binary = "";
+        const step = 0x8000;
+        for (let i = 0; i < bytes.length; i += step) {
+          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+        }
+        return btoa(binary);
+      }
+
+      function base64ToUint8Array(b64) {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+
+      function triggerBlobDownload(chunks, filename) {
+        const blob = new Blob(chunks);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename || "download";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      }
+
+      function switchTab(tabName) {
+        document.querySelectorAll(".tab-view").forEach((v) => v.classList.add("hidden"));
+        const target = $("view-" + tabName);
+        if (target) target.classList.remove("hidden");
+        document.querySelectorAll(".nav-item").forEach((n) => n.classList.toggle("active", n.dataset.tab === tabName));
+        document.querySelectorAll(".mob-btn").forEach((n) => n.classList.toggle("active", n.dataset.tab === tabName));
+      }
+
+      // --- Same-Origin Detection ---
+      async function detectSameOriginServer() {
+        if (location.protocol !== "http:" && location.protocol !== "https:") return;
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 2500);
+          const res = await fetch("/api/health", { signal: ctrl.signal });
+          clearTimeout(timer);
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data && data.status === "ok" && (data.mode === "direct" || data.mode === "relay")) {
+            originInfo = data;
+            renderOriginBanner();
+          }
+        } catch (_) {}
+      }
+
+      function renderOriginBanner() {
+        if (!originInfo) return;
+        $("origin-banner").classList.remove("hidden");
+        const isRelay = originInfo.mode === "relay";
+        $("origin-badge").textContent = isRelay ? "中继服务" : "直连主机";
+        $("origin-device-id").classList.toggle("hidden", !isRelay);
+        $("sidebar-status-desc").textContent = isRelay
+          ? `中继服务器 (${location.host})`
+          : `${originInfo.hostname || location.host} (${originInfo.platform || "直连"})`;
+
+        if (isRelay) {
+          $("origin-title").textContent = `当前中继服务 · ${location.host}`;
+          const cnt = typeof originInfo.online_host_count === "number" ? originInfo.online_host_count : 0;
+          $("origin-subtitle").textContent = `在线被控端数量：${cnt} 台（输入设备 ID 与访问密码连接）`;
+          if (Array.isArray(originInfo.online_hosts) && originInfo.online_hosts.length) {
+            const hint = $("origin-online-hint");
+            hint.textContent = "在线设备 ID: " + originInfo.online_hosts.join(", ");
+            hint.classList.remove("hidden");
+          }
+        } else {
+          $("origin-title").textContent = `${originInfo.hostname || "OmniDesk 主机"} (${originInfo.platform || ""})`;
+          $("origin-subtitle").textContent = originInfo.webrtc_available
+            ? "WebRTC 低延迟已就绪 · 支持双向剪贴板、文件管理与远程终端"
+            : "JPEG 智能省流模式已就绪 · 支持双向剪贴板、文件管理与远程终端";
+        }
+        renderHubDeviceSelect();
+      }
+
+      // --- Device Probing ---
+      async function probeDevice(dev) {
+        const ep = parseEndpoint(dev.addr, dev.mode, dev.deviceId);
+        if (!ep) {
+          probeStatus.set(dev.id, { state: "offline", latency: null, info: "地址无效" });
+          return;
+        }
+        probeStatus.set(dev.id, { state: "checking", latency: null, info: "检测中" });
+        const t0 = performance.now();
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 3000);
+          const res = await fetch(`${ep.httpBase}/api/health`, { signal: ctrl.signal });
+          clearTimeout(timer);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          const ms = Math.max(1, Math.round(performance.now() - t0));
+          const info = data.mode === "relay"
+            ? `中继在线 (${data.online_host_count ?? "?"} 台)`
+            : (data.webrtc_available ? "WebRTC 就绪" : "JPEG 就绪");
+          probeStatus.set(dev.id, { state: "online", latency: ms, info });
+        } catch (_) {
+          probeStatus.set(dev.id, { state: "offline", latency: null, info: "离线或不可达" });
+        }
+      }
+
+      async function probeAllDevices() {
+        await Promise.all(devices.map((d) => probeDevice(d)));
+        renderDevices();
+      }
+
+      function createOsIconSvg(os) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("width", "20");
+        svg.setAttribute("height", "20");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2");
+        if (os === "Linux") {
+          svg.innerHTML = '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/>';
+        } else if (os === "macOS") {
+          svg.innerHTML = '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/>';
+        } else {
+          svg.innerHTML = '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>';
+        }
+        return svg;
+      }
+
+      function renderDevices() {
+        const grid = $("device-grid");
+        grid.textContent = "";
+        const q = $("device-search").value.trim().toLowerCase();
+        const osFilter = $("os-filter").value;
+
+        const filtered = devices.filter((d) => {
+          const matchQ = !q ||
+            d.name.toLowerCase().includes(q) ||
+            d.addr.toLowerCase().includes(q) ||
+            (d.deviceId || "").toLowerCase().includes(q);
+          const matchOs = osFilter === "all" || d.os === osFilter;
+          return matchQ && matchOs;
+        });
+
+        if (!filtered.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          empty.style.gridColumn = "1 / -1";
+          const title = document.createElement("div");
+          title.style.fontWeight = "600";
+          title.style.color = "var(--text)";
+          title.style.marginBottom = "6px";
+          title.textContent = devices.length ? "没有匹配的设备" : "暂未保存任何远程设备";
+          const sub = document.createElement("div");
+          sub.style.fontSize = "12px";
+          sub.textContent = devices.length
+            ? "尝试更换搜索关键词或筛选条件"
+            : "点击右上角「+ 添加设备」录入局域网 / Tailscale / VPS 中继主机，或使用「快速连接」发起会话";
+          empty.appendChild(title);
+          empty.appendChild(sub);
+          grid.appendChild(empty);
+          renderHubDeviceSelect();
+          return;
+        }
+
+        filtered.forEach((dev) => {
+          const st = probeStatus.get(dev.id) || { state: "unknown", latency: null, info: "未检测" };
+          const card = document.createElement("div");
+          card.className = "device-card";
+
+          const top = document.createElement("div");
+          top.className = "dev-top";
+
+          const info = document.createElement("div");
+          info.className = "dev-info";
+          const iconBox = document.createElement("div");
+          iconBox.className = "dev-icon";
+          iconBox.appendChild(createOsIconSvg(dev.os));
+
+          const textWrap = document.createElement("div");
+          textWrap.style.minWidth = "0";
+          const nameEl = document.createElement("div");
+          nameEl.className = "dev-name";
+          nameEl.textContent = dev.name;
+          const addrEl = document.createElement("div");
+          addrEl.className = "dev-addr mono";
+          addrEl.textContent = dev.mode === "relay" ? `${dev.addr} · ${dev.deviceId}` : dev.addr;
+          addrEl.title = addrEl.textContent;
+          textWrap.appendChild(nameEl);
+          textWrap.appendChild(addrEl);
+          info.appendChild(iconBox);
+          info.appendChild(textWrap);
+
+          const statusPill = document.createElement("span");
+          if (st.state === "online") {
+            statusPill.className = "pill pill-ok";
+            statusPill.textContent = `在线 · ${st.latency}ms`;
+          } else if (st.state === "checking") {
+            statusPill.className = "pill pill-warn";
+            statusPill.textContent = "检测中...";
+          } else if (st.state === "offline") {
+            statusPill.className = "pill pill-off";
+            statusPill.textContent = "离线";
+          } else {
+            statusPill.className = "pill pill-off";
+            statusPill.textContent = "待检测";
+          }
+
+          top.appendChild(info);
+          top.appendChild(statusPill);
+
+          const tags = document.createElement("div");
+          tags.className = "dev-tags";
+          [dev.os, dev.mode === "relay" ? "VPS 中继" : "直连", st.info].forEach((t) => {
+            const sp = document.createElement("span");
+            sp.className = "tag";
+            sp.textContent = t;
+            tags.appendChild(sp);
+          });
+
+          const actions = document.createElement("div");
+          actions.className = "dev-actions";
+
+          const btnConn = document.createElement("button");
+          btnConn.className = "btn uu-gradient btn-connect";
+          btnConn.textContent = "立即连接";
+          btnConn.addEventListener("click", () => connectToDeviceWithPrompt(dev, false));
+
+          const btnFiles = document.createElement("button");
+          btnFiles.className = "btn btn-secondary";
+          btnFiles.style.padding = "8px 10px";
+          btnFiles.textContent = "文件";
+          btnFiles.addEventListener("click", () => {
+            switchTab("files");
+            $("hub-device-select").value = dev.id;
+            connectHubWithPrompt(dev);
+          });
+
+          const btnEdit = document.createElement("button");
+          btnEdit.className = "btn btn-ghost";
+          btnEdit.textContent = "编辑";
+          btnEdit.addEventListener("click", () => openDeviceModal(dev));
+
+          const btnDel = document.createElement("button");
+          btnDel.className = "btn btn-ghost";
+          btnDel.style.color = "#fb7185";
+          btnDel.textContent = "删除";
+          btnDel.addEventListener("click", () => {
+            devices = devices.filter((x) => x.id !== dev.id);
+            saveDevices();
+            renderDevices();
+            showToast("已删除设备：" + dev.name);
+          });
+
+          actions.appendChild(btnConn);
+          actions.appendChild(btnFiles);
+          actions.appendChild(btnEdit);
+          actions.appendChild(btnDel);
+
+          card.appendChild(top);
+          card.appendChild(tags);
+          card.appendChild(actions);
+          grid.appendChild(card);
+        });
+
+        renderHubDeviceSelect();
+      }
+
+      function renderHubDeviceSelect() {
+        const sel = $("hub-device-select");
+        const prev = sel.value;
+        sel.textContent = "";
+
+        if (originInfo) {
+          const opt = document.createElement("option");
+          opt.value = "__origin__";
+          opt.textContent = originInfo.mode === "relay"
+            ? `当前中继服务 (${location.host})`
+            : `当前主机 · ${originInfo.hostname || location.host}`;
+          sel.appendChild(opt);
+        }
+
+        devices.forEach((d) => {
+          const opt = document.createElement("option");
+          opt.value = d.id;
+          opt.textContent = `${d.name} (${d.mode === "relay" ? d.deviceId : d.addr})`;
+          sel.appendChild(opt);
+        });
+
+        if (!sel.options.length) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "请先在「我的设备」添加主机";
+          sel.appendChild(opt);
+        } else if (prev) {
+          sel.value = prev;
+        }
+      }
+
+      // --- Password Modal ---
+      let pwdModalCallback = null;
+      let pwdModalTargetDevice = null;
+
+      function promptPassword(device, onConfirm) {
+        pwdModalTargetDevice = device;
+        pwdModalCallback = onConfirm;
+        $("pwd-modal-title").textContent = `连接 ${device.name}`;
+        $("pwd-modal-desc").textContent = device.mode === "relay"
+          ? `中继地址: ${device.addr} · 设备 ID: ${device.deviceId}`
+          : `主机地址: ${device.addr}`;
+        $("pwd-modal-input").value = "";
+        $("pwd-modal-remember").checked = false;
+        $("pwd-modal").classList.remove("hidden");
+        setTimeout(() => $("pwd-modal-input").focus(), 40);
+      }
+
+      function closePwdModal() {
+        $("pwd-modal").classList.add("hidden");
+        pwdModalCallback = null;
+        pwdModalTargetDevice = null;
+      }
+
+      function submitPwdModal() {
+        const pwd = $("pwd-modal-input").value;
+        if (!pwd) { showToast("请输入访问密码"); return; }
+        const remember = $("pwd-modal-remember").checked;
+        const dev = pwdModalTargetDevice;
+        const cb = pwdModalCallback;
+        if (remember && dev && !dev._ephemeral) {
+          const idx = devices.findIndex((x) => x.id === dev.id);
+          if (idx >= 0) {
+            devices[idx].password = pwd;
+            saveDevices();
+          }
+        }
+        closePwdModal();
+        if (cb) cb(pwd);
+      }
+
+      function connectToDeviceWithPrompt(dev, openFilesOnReady) {
+        if (dev.password) startRemoteSession(dev, dev.password, openFilesOnReady);
+        else promptPassword(dev, (pwd) => startRemoteSession(dev, pwd, openFilesOnReady));
+      }
+
+      function connectHubWithPrompt(dev) {
+        if (dev.password) startHubConnection(dev, dev.password);
+        else promptPassword(dev, (pwd) => startHubConnection(dev, pwd));
+      }
+
+      // =========================================================================
+      //  REAL REMOTE DESKTOP SESSION ENGINE (WebRTC + Smart JPEG + Stats + Sync)
+      // =========================================================================
+      function sendSessWs(obj) {
+        if (sess.ws && sess.ws.readyState === WebSocket.OPEN) {
+          sess.ws.send(JSON.stringify(obj));
+        }
+      }
+
+      function sendSessInput(obj) {
+        if (sess.viewOnly) return;
+        if (sess.inputDC && sess.inputDC.readyState === "open") {
+          sess.inputDC.send(JSON.stringify(obj));
+        } else {
+          sendSessWs(obj);
+        }
+      }
+
+      function sendSessConfig() {
+        sendSessWs({
+          type: "config",
+          fps: Number($("sess-fps-select").value),
+          quality: Number(settings.quality || 65),
+          scale: Number($("sess-scale-select").value),
+          adaptive_quality: Boolean(settings.adaptiveQuality),
+          monitor_index: Number($("sess-monitor-select").value || 1)
+        });
+      }
+
+      function showSurface(mode) {
+        sess.activeMode = mode;
+        const video = $("webrtc-video");
+        const img = $("screen-img");
+        if (mode === "webrtc") {
+          video.style.display = "block";
+          img.style.display = "none";
+        } else {
+          video.style.display = "none";
+          img.style.display = "block";
+        }
+      }
+
+      function getActiveSurface() {
+        return sess.activeMode === "webrtc" ? $("webrtc-video") : $("screen-img");
+      }
+
+      function closeWebRTC() {
+        clearTimeout(sess.rtcFallbackTimer);
+        sess.rtcFallbackTimer = null;
+        sess.rtcStatsPrevBytes = 0;
+        sess.rtcStatsPrevTs = 0;
+        sess.rtcBitrateKbps = 0;
+        sess.rtcFps = 0;
+        sess.rtcPathLabel = "WebRTC";
+        if (sess.inputDC) { try { sess.inputDC.close(); } catch (_) {} sess.inputDC = null; }
+        if (sess.pc) { try { sess.pc.close(); } catch (_) {} sess.pc = null; }
+        $("webrtc-video").srcObject = null;
+      }
+
+      function switchToJpeg(reasonText) {
+        closeWebRTC();
+        $("sess-mode-select").value = "jpeg";
+        showSurface("jpeg");
+        $("sess-hud").textContent = reasonText || "JPEG 智能省流";
+        sendSessWs({ type: "stream_mode", mode: "jpeg" });
+      }
+
+      async function pollWebRTCStats() {
+        if (!sess.pc || sess.pc.connectionState !== "connected") return;
+        try {
+          const stats = await sess.pc.getStats();
+          let activePair = null;
+          const localCands = new Map();
+          stats.forEach((rep) => {
+            if (rep.type === "inbound-rtp" && rep.kind === "video") {
+              if (typeof rep.framesPerSecond === "number") sess.rtcFps = Math.round(rep.framesPerSecond);
+              if (typeof rep.bytesReceived === "number") {
+                const now = rep.timestamp || performance.now();
+                if (sess.rtcStatsPrevTs > 0 && now > sess.rtcStatsPrevTs) {
+                  const dtSec = (now - sess.rtcStatsPrevTs) / 1000;
+                  sess.rtcBitrateKbps = Math.max(0, Math.round(((rep.bytesReceived - sess.rtcStatsPrevBytes) * 8) / 1000 / dtSec));
+                }
+                sess.rtcStatsPrevBytes = rep.bytesReceived;
+                sess.rtcStatsPrevTs = now;
+              }
+            } else if (rep.type === "candidate-pair" && (rep.selected || rep.state === "succeeded")) {
+              activePair = rep;
+            } else if (rep.type === "local-candidate") {
+              localCands.set(rep.id, rep);
+            }
+          });
+          if (activePair && localCands.has(activePair.localCandidateId)) {
+            const c = localCands.get(activePair.localCandidateId);
+            if (c.candidateType === "host") sess.rtcPathLabel = "WebRTC·LAN";
+            else if (c.candidateType === "srflx" || c.candidateType === "prflx") sess.rtcPathLabel = "WebRTC·P2P";
+            else if (c.candidateType === "relay") sess.rtcPathLabel = "WebRTC·TURN";
+          }
+        } catch (_) {}
+      }
+
+      async function startWebRTC() {
+        closeWebRTC();
+        showSurface("webrtc");
+        $("sess-mode-select").value = "webrtc";
+        $("sess-hud").textContent = "WebRTC 协商中...";
+        $("stage-status").textContent = "正在建立 WebRTC 低延迟视频通道...";
+        $("stage-status").classList.remove("hidden");
+
+        try {
+          const pc = new RTCPeerConnection({ iceServers: sess.iceServers });
+          sess.pc = pc;
+          sess.inputDC = pc.createDataChannel("input", { ordered: true });
+          pc.addTransceiver("video", { direction: "recvonly" });
+
+          pc.ontrack = (ev) => {
+            const video = $("webrtc-video");
+            video.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
+            video.play().catch(() => {});
+            $("stage-status").classList.add("hidden");
+          };
+
+          pc.onicecandidate = (ev) => {
+            if (ev.candidate) {
+              sendSessWs({
+                type: "webrtc_ice",
+                candidate: {
+                  candidate: ev.candidate.candidate,
+                  sdpMid: ev.candidate.sdpMid,
+                  sdpMLineIndex: ev.candidate.sdpMLineIndex
+                }
+              });
+            }
+          };
+
+          pc.onconnectionstatechange = () => {
+            if (!sess.pc || sess.pc !== pc) return;
+            const st = pc.connectionState;
+            if (st === "connected") {
+              clearTimeout(sess.rtcFallbackTimer);
+              $("sess-hud").textContent = `WebRTC · ${sess.lastRtt}`;
+            } else if (st === "failed" || st === "disconnected") {
+              showToast("WebRTC 连接受限，已自动回退 JPEG 模式");
+              switchToJpeg("JPEG 自动回退");
+            }
+          };
+
+          sess.rtcFallbackTimer = setTimeout(() => {
+            if (sess.pc === pc && pc.connectionState !== "connected") {
+              showToast("WebRTC 协商超时，已自动切换至 JPEG 模式");
+              switchToJpeg("JPEG 自动回退");
+            }
+          }, 10000);
+
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          sendSessWs({ type: "webrtc_offer", sdp: offer.sdp, sdp_type: offer.type });
+        } catch (_) {
+          showToast("WebRTC 初始化失败，已切换 JPEG 模式");
+          switchToJpeg("JPEG 兼容模式");
+        }
+      }
+
+      function startStatsLoop() {
+        stopStatsLoop();
+        sess.statsTimer = setInterval(async () => {
+          if (sess.activeMode === "jpeg") {
+            const kbps = Math.round((sess.jpegBytes * 8) / 1000);
+            const rateLabel = sess.jpegFrames === 0 ? "静止省流" : `${sess.jpegFrames} FPS · ${kbps} kbps`;
+            $("sess-hud").textContent = `JPEG · ${rateLabel} · ${sess.lastRtt}`;
+            sess.jpegFrames = 0;
+            sess.jpegBytes = 0;
+          } else if (sess.pc && sess.pc.connectionState === "connected") {
+            await pollWebRTCStats();
+            const parts = [sess.rtcPathLabel];
+            if (sess.rtcFps > 0) parts.push(`${sess.rtcFps} FPS`);
+            if (sess.rtcBitrateKbps > 0) parts.push(`${sess.rtcBitrateKbps} kbps`);
+            parts.push(sess.lastRtt);
+            $("sess-hud").textContent = parts.join(" · ");
+          }
+          sendSessWs({ type: "ping", ts: Date.now(), rtt_ms: sess.lastRttNum });
+        }, 1000);
+      }
+
+      function stopStatsLoop() {
+        if (sess.statsTimer) clearInterval(sess.statsTimer);
+        sess.statsTimer = null;
+      }
+
+      function setPipMode(enabled) {
+        if (sess.isPip === enabled) return;
+        sess.isPip = enabled;
+        const video = $("webrtc-video");
+        const img = $("screen-img");
+        const stage = $("stage");
+        const pipStage = $("pip-stage");
+        if (enabled) {
+          $("session-overlay").classList.add("hidden");
+          $("pip-window").classList.remove("hidden");
+          pipStage.appendChild(video);
+          pipStage.appendChild(img);
+        } else {
+          $("pip-window").classList.add("hidden");
+          $("session-overlay").classList.remove("hidden");
+          stage.appendChild(video);
+          stage.appendChild(img);
+        }
+      }
+
+      function setViewOnly(enabled) {
+        sess.viewOnly = enabled;
+        $("sess-viewonly-btn").classList.toggle("warn-on", enabled);
+        $("sess-viewonly-btn").textContent = enabled ? "只读中" : "只读";
+        $("stage").classList.toggle("view-only", enabled);
+        if (enabled) sendSessWs({ type: "release_all_keys" });
+      }
+
+      function captureRemoteScreenshot() {
+        const el = getActiveSurface();
+        const w = sess.activeMode === "webrtc" ? el.videoWidth : el.naturalWidth;
+        const h = sess.activeMode === "webrtc" ? el.videoHeight : el.naturalHeight;
+        if (!w || !h) { showToast("当前尚无画面可截屏"); return; }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext("2d").drawImage(el, 0, 0, w, h);
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+          const hostName = (sess.device && sess.device.name ? sess.device.name : "remote").replace(/[^a-zA-Z0-9_-]/g, "_");
+          triggerBlobDownload([blob], `omnidesk-${hostName}-${ts}.png`);
+          showToast("远端画面截屏已保存");
+        }, "image/png");
+      }
+
+      function closeRemoteSession(silent, isManual = true) {
+        if (isManual) sess.manualClose = true;
+        clearTimeout(sess.reconnectTimer);
+        sess.reconnectTimer = null;
+        setPipMode(false);
+        setViewOnly(false);
+        stopStatsLoop();
+        closeWebRTC();
+        if (sess.ws) {
+          try { sess.ws.close(); } catch (_) {}
+          sess.ws = null;
+        }
+        if (sess.currentBlobUrl) {
+          URL.revokeObjectURL(sess.currentBlobUrl);
+          sess.currentBlobUrl = null;
+        }
+        sess.authed = false;
+        sess.clipboardSync = false;
+        sess.uploadQueue = [];
+        sess.pendingUpload = null;
+        sess.downloads.clear();
+        $("sess-clipsync-btn").classList.remove("active");
+        $("host-info-popover").classList.add("hidden");
+        $("session-overlay").classList.add("hidden");
+        $("sess-terminal-drawer").classList.add("hidden");
+        $("sess-file-drawer").classList.add("hidden");
+        $("sess-terminal-btn").classList.remove("active");
+        $("sess-files-btn").classList.remove("active");
+        if (!silent) showToast("远程会话已断开");
+      }
+
+      function startRemoteSession(dev, password, openFilesOnReady = false, isReconnect = false) {
+        const ep = parseEndpoint(dev.addr, dev.mode, dev.deviceId);
+        if (!ep) { showToast("服务器地址格式无效"); return; }
+        if (dev.mode === "relay" && !String(dev.deviceId || "").trim()) {
+          showToast("中继模式需要填写设备 ID");
+          return;
+        }
+
+        if (!isReconnect) {
+          closeRemoteSession(true, false);
+          sess.reconnectAttempts = 0;
+          $("term-output").textContent = "";
+        } else {
+          stopStatsLoop();
+          closeWebRTC();
+          if (sess.ws) { try { sess.ws.close(); } catch (_) {} sess.ws = null; }
+        }
+
+        sess.manualClose = false;
+        sess.authed = false;
+        sess.device = dev;
+        sess.password = password;
+        sess.openFilesOnReady = openFilesOnReady;
+        sess.lastRtt = "--";
+        sess.lastRttNum = 0;
+        sess.jpegFrames = 0;
+        sess.jpegBytes = 0;
+
+        $("sess-device-name").textContent = dev.name || dev.addr;
+        $("pip-title").textContent = dev.name || dev.addr;
+        $("sess-fps-select").value = String(settings.fps || 20);
+        $("sess-scale-select").value = String(settings.scale || 0.85);
+        $("sess-hud").textContent = isReconnect ? `重连中 (${sess.reconnectAttempts})...` : "连接中...";
+        $("stage-status").textContent = isReconnect
+          ? `连接中断，正在第 ${sess.reconnectAttempts} 次自动重连 ${ep.host}...`
+          : `正在连接 ${ep.host}...`;
+        $("stage-status").classList.remove("hidden");
+        $("session-overlay").classList.remove("hidden");
+
+        let ws;
+        try { ws = new WebSocket(ep.wsUrl); } catch (err) {
+          closeRemoteSession(true, true);
+          showToast("无法创建 WebSocket 连接: " + err.message);
+          return;
+        }
+        sess.ws = ws;
+        ws.binaryType = "blob";
+
+        ws.onopen = () => {
+          $("stage-status").textContent = "已建立通道，正在校验密码...";
+          sendSessWs({ type: "auth", password });
+        };
+
+        ws.onmessage = async (ev) => {
+          if (typeof ev.data === "string") {
+            let msg;
+            try { msg = JSON.parse(ev.data); } catch (_) { return; }
+            await handleSessJson(msg);
+            return;
+          }
+          sess.jpegFrames++;
+          sess.jpegBytes += ev.data.size || 0;
+          $("stage-status").classList.add("hidden");
+          const nextUrl = URL.createObjectURL(ev.data);
+          $("screen-img").src = nextUrl;
+          if (sess.currentBlobUrl) URL.revokeObjectURL(sess.currentBlobUrl);
+          sess.currentBlobUrl = nextUrl;
+        };
+
+        ws.onclose = () => {
+          if (sess.ws !== ws) return;
+          if (sess.manualClose) return;
+          if (settings.autoReconnect && sess.authed && sess.reconnectAttempts < 5) {
+            sess.reconnectAttempts++;
+            const delayMs = Math.min(10000, 1500 * sess.reconnectAttempts);
+            $("sess-hud").textContent = `已断开 · ${(delayMs / 1000).toFixed(1)}s 后重连`;
+            $("stage-status").textContent = `网络中断，${(delayMs / 1000).toFixed(1)} 秒后自动重连（第 ${sess.reconnectAttempts}/5 次）...`;
+            $("stage-status").classList.remove("hidden");
+            stopStatsLoop();
+            closeWebRTC();
+            sess.reconnectTimer = setTimeout(() => {
+              if (!sess.manualClose && sess.device) {
+                startRemoteSession(sess.device, sess.password, false, true);
+              }
+            }, delayMs);
+            return;
+          }
+          closeRemoteSession(false, true);
+        };
+      }
+
+      function renderHostStatsPopover(stats) {
+        const body = $("host-info-body");
+        body.textContent = "";
+        const rows = [
+          ["主机名", stats.hostname || "--"],
+          ["系统", `${stats.platform || ""} ${stats.platform_release || ""} (${stats.arch || ""})`],
+          ["CPU 核心", String(stats.cpu_count || "--")],
+          ["系统负载", Array.isArray(stats.load_avg) ? stats.load_avg.join(" / ") : "N/A"],
+          ["存储剩余", stats.disk_total_bytes ? `${formatSize(stats.disk_free_bytes)} / ${formatSize(stats.disk_total_bytes)}` : "--"],
+          ["传输链路", sess.activeMode === "webrtc" ? sess.rtcPathLabel : "JPEG 智能省流"],
+          ["实时延迟", sess.lastRtt],
+          ["WebRTC 支持", stats.webrtc_available ? "已启用" : "未安装 (JPEG 回退)"],
+          ["双向剪贴板", stats.clipboard_available ? "可用" : "未安装 pyperclip"]
+        ];
+        rows.forEach(([k, v]) => {
+          const row = document.createElement("div");
+          row.className = "info-row";
+          const kl = document.createElement("span");
+          kl.style.color = "var(--text-dim)";
+          kl.textContent = k;
+          const vl = document.createElement("span");
+          vl.className = "mono";
+          vl.style.textAlign = "right";
+          vl.textContent = v;
+          row.appendChild(kl);
+          row.appendChild(vl);
+          body.appendChild(row);
+        });
+      }
+
+      async function handleSessJson(msg) {
+        switch (msg.type) {
+          case "auth_result": {
+            if (!msg.ok) {
+              showToast(msg.message || "认证失败");
+              closeRemoteSession(true, true);
+              return;
+            }
+            sess.authed = true;
+            sess.reconnectAttempts = 0;
+            $("sess-device-name").textContent = `${msg.hostname || sess.device.name} (${msg.platform || ""})`;
+            $("pip-title").textContent = msg.hostname || sess.device.name;
+            sess.webrtcAvailable = Boolean(msg.webrtc_available);
+            sess.terminalEnabled = msg.terminal_enabled !== false;
+            sess.clipboardAvailable = Boolean(msg.clipboard_available);
+            $("sess-terminal-btn").disabled = !sess.terminalEnabled;
+            $("sess-terminal-btn").style.opacity = sess.terminalEnabled ? "1" : "0.4";
+            if (msg.cwd) $("term-cwd-badge").textContent = msg.cwd;
+
+            if (Array.isArray(msg.ice_servers) && msg.ice_servers.length) {
+              sess.iceServers = msg.ice_servers;
+            }
+
+            const monSel = $("sess-monitor-select");
+            monSel.textContent = "";
+            (msg.monitors || []).forEach((m, idx) => {
+              const opt = document.createElement("option");
+              opt.value = String(m.index);
+              opt.textContent = `屏幕 ${idx + 1} (${m.width}×${m.height})`;
+              if (m.index === msg.active_monitor) opt.selected = true;
+              monSel.appendChild(opt);
+            });
+
+            appendTerminalLine("system", `已连接到 ${msg.hostname || "远端主机"} (${msg.platform || ""}) · cwd: ${msg.cwd || "~"}`);
+            sendSessConfig();
+            startStatsLoop();
+
+            if (sess.webrtcAvailable && settings.transport !== "jpeg") {
+              await startWebRTC();
+            } else {
+              switchToJpeg(sess.webrtcAvailable ? "JPEG 智能省流" : "JPEG 兼容模式");
+            }
+            if (sess.openFilesOnReady) toggleSessionDrawer("files", true);
+            break;
+          }
+
+          case "webrtc_answer":
+            if (sess.pc) {
+              await sess.pc.setRemoteDescription(
+                new RTCSessionDescription({ sdp: msg.sdp, type: msg.sdp_type || "answer" })
+              );
+            }
+            break;
+
+          case "webrtc_error":
+            showToast(msg.message || "WebRTC 不可用，已切换 JPEG");
+            switchToJpeg("JPEG 兼容模式");
+            break;
+
+          case "pong":
+            if (msg.ts) {
+              sess.lastRttNum = Math.max(1, Date.now() - msg.ts);
+              sess.lastRtt = `${sess.lastRttNum} ms`;
+            }
+            break;
+
+          case "host_stats":
+            renderHostStatsPopover(msg);
+            break;
+
+          case "clipboard_data": {
+            const txt = String(msg.text || "");
+            if (!txt) {
+              if (!msg.auto) showToast("远端剪贴板为空");
+              break;
+            }
+            $("sess-text-input").value = txt;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(txt).then(
+                () => showToast(msg.auto ? "已自动同步远端剪贴板" : "远端剪贴板已复制到本机"),
+                () => showToast("已拉取远端剪贴板至下方输入框")
+              );
+            } else {
+              showToast("已拉取远端剪贴板至下方输入框");
+            }
+            break;
+          }
+
+          case "error":
+            showToast(msg.message || "服务端错误");
+            break;
+
+          case "terminal_result":
+            if (msg.cwd) $("term-cwd-badge").textContent = msg.cwd;
+            if (msg.stdout) appendTerminalLine("out", msg.stdout);
+            if (msg.stderr) appendTerminalLine("err", msg.stderr);
+            if (!msg.stdout && !msg.stderr && msg.returncode === 0) appendTerminalLine("out", "(ok)");
+            break;
+
+          case "file_list_result":
+            sess.remotePath = msg.path || "";
+            sess.parentPath = msg.parent || "";
+            sess.lastEntries = msg.entries || [];
+            $("sess-current-path").textContent = "/" + sess.remotePath;
+            renderSessionFilesFiltered();
+            break;
+
+          case "file_op_result":
+            showToast(msg.message || "操作完成");
+            sendSessWs({ type: "file_list", path: sess.remotePath });
+            break;
+
+          case "file_upload_ready":
+            await pumpUploadChunks(sess, sendSessWs, msg.transfer_id, msg.chunk_size || 262144, updateSessProgress);
+            break;
+
+          case "file_upload_ack":
+            updateSessProgress("上传中", msg.received, msg.total);
+            if (sess.pendingUpload && sess.pendingUpload.ackResolver) {
+              const r = sess.pendingUpload.ackResolver;
+              sess.pendingUpload.ackResolver = null;
+              r();
+            }
+            break;
+
+          case "file_upload_done":
+            finishSessProgress(`上传完成: ${msg.filename} · SHA256:${String(msg.sha256 || "").slice(0, 8)}`);
+            sendSessWs({ type: "file_list", path: sess.remotePath });
+            startNextQueuedUpload(sess, sendSessWs, updateSessProgress);
+            break;
+
+          case "file_download_start":
+            sess.downloads.set(msg.transfer_id, { filename: msg.filename, size: msg.size, chunks: [] });
+            updateSessProgress(`下载 ${msg.filename}`, 0, msg.size);
+            break;
+
+          case "file_download_chunk": {
+            const dl = sess.downloads.get(msg.transfer_id);
+            if (dl) {
+              dl.chunks.push(base64ToUint8Array(msg.data));
+              updateSessProgress(`下载 ${dl.filename}`, msg.sent, msg.total);
+            }
+            break;
+          }
+
+          case "file_download_end": {
+            const dl = sess.downloads.get(msg.transfer_id);
+            sess.downloads.delete(msg.transfer_id);
+            if (dl) {
+              triggerBlobDownload(dl.chunks, dl.filename);
+              finishSessProgress(`下载完成: ${dl.filename} · SHA256:${String(msg.sha256 || "").slice(0, 8)}`);
+            }
+            break;
+          }
+
+          case "file_error":
+            finishSessProgress(`文件错误: ${msg.message}`);
+            if (sess.pendingUpload && sess.pendingUpload.ackResolver) {
+              const r = sess.pendingUpload.ackResolver;
+              sess.pendingUpload.ackResolver = null;
+              r(new Error(msg.message));
+            }
+            break;
+        }
+      }
+
+      // --- Shared XSS-Safe File CRUD Renderer & Multi-File Upload Queue ---
+      function renderFileListInto(containerId, entries, currentPath, filterText, handlers) {
+        const el = $(containerId);
+        el.textContent = "";
+        const q = String(filterText || "").trim().toLowerCase();
+        const visible = q ? entries.filter((e) => e.name.toLowerCase().includes(q)) : entries;
+
+        if (!visible.length) {
+          const empty = document.createElement("div");
+          empty.style.padding = "22px 14px";
+          empty.style.textAlign = "center";
+          empty.style.color = "var(--text-dim)";
+          empty.style.fontSize = "12px";
+          empty.textContent = entries.length ? "无匹配文件" : "空目录";
+          el.appendChild(empty);
+          return;
+        }
+
+        visible.forEach((entry) => {
+          const nextPath = currentPath ? `${currentPath}/${entry.name}` : entry.name;
+          const row = document.createElement("div");
+          row.className = "file-row";
+
+          const left = document.createElement("div");
+          left.className = "file-row-left";
+          const icon = document.createElement("span");
+          icon.textContent = entry.is_dir ? "📁" : "📄";
+          const name = document.createElement("span");
+          name.className = "file-name";
+          name.textContent = entry.name;
+          name.title = entry.name;
+          left.appendChild(icon);
+          left.appendChild(name);
+          left.addEventListener("click", () => {
+            if (entry.is_dir) handlers.onOpenDir(nextPath);
+            else handlers.onDownloadFile(nextPath);
+          });
+
+          const acts = document.createElement("div");
+          acts.className = "file-row-actions";
+
+          const meta = document.createElement("span");
+          meta.className = "file-meta";
+          meta.style.marginRight = "4px";
+          meta.textContent = entry.is_dir ? "目录" : formatSize(entry.size);
+          acts.appendChild(meta);
+
+          const btnRen = document.createElement("button");
+          btnRen.className = "mini-act";
+          btnRen.textContent = "改名";
+          btnRen.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const newName = window.prompt(`将「${entry.name}」重命名为：`, entry.name);
+            if (newName && newName.trim() && newName.trim() !== entry.name) {
+              handlers.onRename(nextPath, newName.trim());
+            }
+          });
+
+          const btnDel = document.createElement("button");
+          btnDel.className = "mini-act del";
+          btnDel.textContent = "删除";
+          btnDel.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const msg = entry.is_dir
+              ? `确认永久删除文件夹「${entry.name}」及其内部全部内容？`
+              : `确认永久删除文件「${entry.name}」？`;
+            if (window.confirm(msg)) handlers.onDelete(nextPath);
+          });
+
+          acts.appendChild(btnRen);
+          acts.appendChild(btnDel);
+
+          row.appendChild(left);
+          row.appendChild(acts);
+          el.appendChild(row);
+        });
+      }
+
+      function renderSessionFilesFiltered() {
+        renderFileListInto("sess-file-list", sess.lastEntries, sess.remotePath, $("sess-file-filter").value, {
+          onOpenDir: (p) => sendSessWs({ type: "file_list", path: p }),
+          onDownloadFile: (p) => sendSessWs({ type: "file_download_request", path: p }),
+          onRename: (p, n) => sendSessWs({ type: "file_rename", path: p, new_name: n }),
+          onDelete: (p) => sendSessWs({ type: "file_delete", path: p })
+        });
+      }
+
+      function renderHubFilesFiltered() {
+        renderFileListInto("hub-file-list", hub.lastEntries, hub.remotePath, $("hub-filter-input").value, {
+          onOpenDir: (p) => sendHubWs({ type: "file_list", path: p }),
+          onDownloadFile: (p) => sendHubWs({ type: "file_download_request", path: p }),
+          onRename: (p, n) => sendHubWs({ type: "file_rename", path: p, new_name: n }),
+          onDelete: (p) => sendHubWs({ type: "file_delete", path: p })
+        });
+      }
+
+      function enqueueUploads(ctx, fileList, sendFn, progressFn) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+        ctx.uploadQueue.push(...files);
+        if (!ctx.pendingUpload) startNextQueuedUpload(ctx, sendFn, progressFn);
+        else showToast(`已加入上传队列（待传 ${ctx.uploadQueue.length} 个文件）`);
+      }
+
+      function startNextQueuedUpload(ctx, sendFn, progressFn) {
+        if (ctx.pendingUpload || !ctx.uploadQueue.length) return;
+        const file = ctx.uploadQueue.shift();
+        ctx.pendingUpload = { file, ackResolver: null };
+        progressFn(`准备上传 ${file.name}`, 0, file.size);
+        sendFn({
+          type: "file_upload_start",
+          dir: ctx.remotePath,
+          filename: file.name,
+          size: file.size
+        });
+      }
+
+      async function pumpUploadChunks(ctx, sendFn, transferId, chunkSize, progressFn) {
+        const up = ctx.pendingUpload;
+        if (!up || !up.file) return;
+        const file = up.file;
+        let offset = 0;
+        try {
+          while (offset < file.size) {
+            if (!ctx.ws || ctx.ws.readyState !== WebSocket.OPEN) return;
+            const slice = file.slice(offset, offset + chunkSize);
+            const buf = await slice.arrayBuffer();
+            const ackPromise = new Promise((resolve, reject) => {
+              up.ackResolver = (err) => (err ? reject(err) : resolve());
+            });
+            sendFn({
+              type: "file_upload_chunk",
+              transfer_id: transferId,
+              data: arrayBufferToBase64(buf)
+            });
+            await ackPromise;
+            offset += buf.byteLength;
+            progressFn(`上传 ${file.name}`, offset, file.size);
+          }
+          sendFn({ type: "file_upload_finish", transfer_id: transferId });
+        } catch (err) {
+          showToast("上传中断: " + (err && err.message ? err.message : "连接异常"));
+        } finally {
+          ctx.pendingUpload = null;
+        }
+      }
+
+      function updateSessProgress(label, done, total) {
+        const box = $("sess-progress-box");
+        box.classList.remove("hidden");
+        const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100;
+        $("sess-progress-text").textContent = `${label} (${formatSize(done)} / ${formatSize(total)})`;
+        $("sess-progress-pct").textContent = pct + "%";
+        $("sess-progress-bar").style.width = pct + "%";
+      }
+
+      function finishSessProgress(label) {
+        const box = $("sess-progress-box");
+        box.classList.remove("hidden");
+        $("sess-progress-text").textContent = label;
+        $("sess-progress-pct").textContent = "100%";
+        $("sess-progress-bar").style.width = "100%";
+        clearTimeout(box._t);
+        box._t = setTimeout(() => box.classList.add("hidden"), 3800);
+      }
+
+      function appendTerminalLine(kind, text) {
+        const out = $("term-output");
+        const div = document.createElement("div");
+        div.className = kind === "cmd" ? "term-cmd" : kind === "err" ? "term-err" : "term-out";
+        div.textContent = text;
+        out.appendChild(div);
+        out.scrollTop = out.scrollHeight;
+      }
+
+      function toggleSessionDrawer(which, forceOpen) {
+        const termD = $("sess-terminal-drawer");
+        const fileD = $("sess-file-drawer");
+        const termBtn = $("sess-terminal-btn");
+        const fileBtn = $("sess-files-btn");
+        if (which === "terminal") {
+          const open = forceOpen !== undefined ? forceOpen : termD.classList.contains("hidden");
+          termD.classList.toggle("hidden", !open);
+          termBtn.classList.toggle("active", open);
+          if (open) {
+            fileD.classList.add("hidden");
+            fileBtn.classList.remove("active");
+            $("term-input").focus();
+          }
+        } else {
+          const open = forceOpen !== undefined ? forceOpen : fileD.classList.contains("hidden");
+          fileD.classList.toggle("hidden", !open);
+          fileBtn.classList.toggle("active", open);
+          if (open) {
+            termD.classList.add("hidden");
+            termBtn.classList.remove("active");
+            sendSessWs({ type: "file_list", path: sess.remotePath });
+          }
+        }
+      }
+
+      // =========================================================================
+      //  STANDALONE FILE MANAGER HUB
+      // =========================================================================
+      function sendHubWs(obj) {
+        if (hub.ws && hub.ws.readyState === WebSocket.OPEN) {
+          hub.ws.send(JSON.stringify(obj));
+        }
+      }
+
+      function updateHubProgress(label, done, total) {
+        const box = $("hub-progress-box");
+        box.classList.remove("hidden");
+        const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100;
+        $("hub-progress-text").textContent = `${label} (${formatSize(done)} / ${formatSize(total)})`;
+        $("hub-progress-pct").textContent = pct + "%";
+        $("hub-progress-bar").style.width = pct + "%";
+      }
+
+      function finishHubProgress(label) {
+        const box = $("hub-progress-box");
+        box.classList.remove("hidden");
+        $("hub-progress-text").textContent = label;
+        $("hub-progress-pct").textContent = "100%";
+        $("hub-progress-bar").style.width = "100%";
+        clearTimeout(box._t);
+        box._t = setTimeout(() => box.classList.add("hidden"), 3800);
+      }
+
+      function setHubControlsEnabled(enabled) {
+        $("hub-up-btn").disabled = !enabled;
+        $("hub-refresh-btn").disabled = !enabled;
+        $("hub-mkdir-btn").disabled = !enabled;
+        $("hub-disconnect-btn").classList.toggle("hidden", !enabled);
+        const upLabel = $("hub-upload-label");
+        upLabel.style.opacity = enabled ? "1" : "0.45";
+        upLabel.style.pointerEvents = enabled ? "auto" : "none";
+      }
+
+      function closeHubConnection(silent) {
+        if (hub.ws) { try { hub.ws.close(); } catch (_) {} hub.ws = null; }
+        hub.authed = false;
+        hub.uploadQueue = [];
+        hub.pendingUpload = null;
+        hub.downloads.clear();
+        setHubControlsEnabled(false);
+        $("hub-path-label").textContent = "未连接";
+        if (!silent) showToast("文件管理连接已断开");
+      }
+
+      function startHubConnection(dev, password) {
+        const ep = parseEndpoint(dev.addr, dev.mode, dev.deviceId);
+        if (!ep) { showToast("服务器地址无效"); return; }
+        closeHubConnection(true);
+        hub.device = dev;
+        hub.remotePath = "";
+        hub.parentPath = "";
+        $("hub-path-label").textContent = "正在连接 " + ep.host + "...";
+
+        const ws = new WebSocket(ep.wsUrl);
+        hub.ws = ws;
+
+        ws.onopen = () => sendHubWs({ type: "auth", password });
+        ws.onerror = () => showToast("文件服务连接失败");
+        ws.onmessage = async (ev) => {
+          if (typeof ev.data !== "string") return;
+          let msg;
+          try { msg = JSON.parse(ev.data); } catch (_) { return; }
+
+          switch (msg.type) {
+            case "auth_result":
+              if (!msg.ok) {
+                showToast(msg.message || "认证失败");
+                closeHubConnection(true);
+                return;
+              }
+              hub.authed = true;
+              setHubControlsEnabled(true);
+              sendHubWs({ type: "stream_mode", mode: "webrtc" });
+              sendHubWs({ type: "file_list", path: "" });
+              showToast(`已连接 ${msg.hostname || dev.name} 文件目录`);
+              break;
+
+            case "file_list_result":
+              hub.remotePath = msg.path || "";
+              hub.parentPath = msg.parent || "";
+              hub.lastEntries = msg.entries || [];
+              $("hub-path-label").textContent = `/${hub.remotePath}`;
+              renderHubFilesFiltered();
+              break;
+
+            case "file_op_result":
+              showToast(msg.message || "操作完成");
+              sendHubWs({ type: "file_list", path: hub.remotePath });
+              break;
+
+            case "file_upload_ready":
+              await pumpUploadChunks(hub, sendHubWs, msg.transfer_id, msg.chunk_size || 262144, updateHubProgress);
+              break;
+
+            case "file_upload_ack":
+              updateHubProgress("上传中", msg.received, msg.total);
+              if (hub.pendingUpload && hub.pendingUpload.ackResolver) {
+                const r = hub.pendingUpload.ackResolver;
+                hub.pendingUpload.ackResolver = null;
+                r();
+              }
+              break;
+
+            case "file_upload_done":
+              finishHubProgress(`上传完成: ${msg.filename} · SHA256:${String(msg.sha256 || "").slice(0, 8)}`);
+              sendHubWs({ type: "file_list", path: hub.remotePath });
+              startNextQueuedUpload(hub, sendHubWs, updateHubProgress);
+              break;
+
+            case "file_download_start":
+              hub.downloads.set(msg.transfer_id, { filename: msg.filename, size: msg.size, chunks: [] });
+              updateHubProgress(`下载 ${msg.filename}`, 0, msg.size);
+              break;
+
+            case "file_download_chunk": {
+              const dl = hub.downloads.get(msg.transfer_id);
+              if (dl) {
+                dl.chunks.push(base64ToUint8Array(msg.data));
+                updateHubProgress(`下载 ${dl.filename}`, msg.sent, msg.total);
+              }
+              break;
+            }
+
+            case "file_download_end": {
+              const dl = hub.downloads.get(msg.transfer_id);
+              hub.downloads.delete(msg.transfer_id);
+              if (dl) {
+                triggerBlobDownload(dl.chunks, dl.filename);
+                finishHubProgress(`下载完成: ${dl.filename} · SHA256:${String(msg.sha256 || "").slice(0, 8)}`);
+              }
+              break;
+            }
+
+            case "file_error":
+              finishHubProgress(`文件错误: ${msg.message}`);
+              if (hub.pendingUpload && hub.pendingUpload.ackResolver) {
+                const r = hub.pendingUpload.ackResolver;
+                hub.pendingUpload.ackResolver = null;
+                r(new Error(msg.message));
+              }
+              break;
+          }
+        };
+        ws.onclose = () => { if (hub.ws === ws) closeHubConnection(true); };
+      }
+
+      // =========================================================================
+      //  MOUSE, TOUCH, KEYBOARD (event.code + stuck-key protection)
+      // =========================================================================
+      function getNormalizedCoords(clientX, clientY) {
+        const el = getActiveSurface();
+        const rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height) return null;
+        const x = (clientX - rect.left) / rect.width;
+        const y = (clientY - rect.top) / rect.height;
+        if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+        return { x, y };
+      }
+
+      function mapMouseButton(btn) {
+        if (btn === 2) return "right";
+        if (btn === 1) return "middle";
+        return "left";
+      }
+
+      [$("webrtc-video"), $("screen-img")].forEach((surface) => {
+        surface.addEventListener("contextmenu", (e) => e.preventDefault());
+        surface.addEventListener("mousemove", (e) => {
+          if (sess.isPip || sess.viewOnly) return;
+          const now = performance.now();
+          if (now - sess.lastMoveSent < 20) return;
+          const pos = getNormalizedCoords(e.clientX, e.clientY);
+          if (!pos) return;
+          sess.lastMoveSent = now;
+          sendSessInput({ type: "mouse_move", ...pos });
+        });
+        surface.addEventListener("mousedown", (e) => {
+          if (sess.isPip || sess.viewOnly) return;
+          e.preventDefault();
+          const pos = getNormalizedCoords(e.clientX, e.clientY);
+          if (!pos) return;
+          sendSessInput({ type: "mouse_down", button: mapMouseButton(e.button), ...pos });
+        });
+        surface.addEventListener("mouseup", (e) => {
+          if (sess.isPip || sess.viewOnly) return;
+          e.preventDefault();
+          const pos = getNormalizedCoords(e.clientX, e.clientY);
+          if (!pos) return;
+          sendSessInput({ type: "mouse_up", button: mapMouseButton(e.button), ...pos });
+        });
+        surface.addEventListener("wheel", (e) => {
+          if (sess.isPip || sess.viewOnly) return;
+          e.preventDefault();
+          const dy = e.deltaY > 0 ? -2 : (e.deltaY < 0 ? 2 : 0);
+          const dx = e.deltaX > 0 ? 2 : (e.deltaX < 0 ? -2 : 0);
+          sendSessInput({ type: "mouse_scroll", dx, dy });
+        }, { passive: false });
+
+        let lastTapTime = 0;
+        let touchDragging = false;
+        surface.addEventListener("touchstart", (e) => {
+          if (sess.isPip || sess.viewOnly) return;
+          if (e.touches.length === 2) {
+            const pos = getNormalizedCoords(e.touches[0].clientX, e.touches[0].clientY);
+            if (pos) sendSessInput({ type: "mouse_click", button: "right", count: 1, ...pos });
+            touchDragging = false;
+          } else if (e.touches.length === 1) {
+            const pos = getNormalizedCoords(e.touches[0].clientX, e.touches[0].clientY);
+            if (!pos) return;
+            const now = Date.now();
+            if (now - lastTapTime < 280) {
+              sendSessInput({ type: "mouse_click", button: "left", count: 2, ...pos });
+              lastTapTime = 0;
+              touchDragging = false;
+            } else {
+              lastTapTime = now;
+              touchDragging = true;
+              sendSessInput({ type: "mouse_down", button: "left", ...pos });
+            }
+          }
+        }, { passive: true });
+
+        surface.addEventListener("touchmove", (e) => {
+          if (sess.isPip || sess.viewOnly || !touchDragging || e.touches.length !== 1) return;
+          const now = performance.now();
+          if (now - sess.lastMoveSent < 25) return;
+          const pos = getNormalizedCoords(e.touches[0].clientX, e.touches[0].clientY);
+          if (!pos) return;
+          sess.lastMoveSent = now;
+          sendSessInput({ type: "mouse_move", ...pos });
+        }, { passive: true });
+
+        surface.addEventListener("touchend", (e) => {
+          if (!touchDragging) return;
+          touchDragging = false;
+          const t = e.changedTouches && e.changedTouches[0];
+          const pos = t ? getNormalizedCoords(t.clientX, t.clientY) : null;
+          if (pos) sendSessInput({ type: "mouse_up", button: "left", ...pos });
+        }, { passive: true });
+      });
+
+      function isTypingInLocalInput() {
+        const el = document.activeElement;
+        if (!el) return false;
+        const tag = el.tagName;
+        return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+      }
+
+      window.addEventListener("keydown", (e) => {
+        if ($("session-overlay").classList.contains("hidden") || sess.isPip || sess.viewOnly) return;
+        if (isTypingInLocalInput()) return;
+        e.preventDefault();
+        sendSessInput({ type: "key_down", key: e.key, code: e.code || "" });
+      });
+      window.addEventListener("keyup", (e) => {
+        if ($("session-overlay").classList.contains("hidden") || sess.isPip || sess.viewOnly) return;
+        if (isTypingInLocalInput()) return;
+        e.preventDefault();
+        sendSessInput({ type: "key_up", key: e.key, code: e.code || "" });
+      });
+
+      // Release all modifiers when switching tabs/windows to prevent stuck keys on remote host
+      function releaseRemoteKeysOnBlur() {
+        if (sess.authed) sendSessWs({ type: "release_all_keys" });
+      }
+      window.addEventListener("blur", releaseRemoteKeysOnBlur);
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) releaseRemoteKeysOnBlur();
+      });
+
+      // =========================================================================
+      //  ADD / EDIT DEVICE MODAL & CONFIG IMPORT/EXPORT
+      // =========================================================================
+      function openDeviceModal(dev) {
+        $("edit-dev-id").value = dev ? dev.id : "";
+        $("device-modal-title").textContent = dev ? "编辑设备" : "添加新设备";
+        $("dev-name-input").value = dev ? dev.name : "";
+        $("dev-os-input").value = dev ? dev.os : "Windows";
+        $("dev-mode-input").value = dev ? dev.mode : "direct";
+        $("dev-addr-input").value = dev ? dev.addr : "";
+        $("dev-deviceid-input").value = dev ? (dev.deviceId || "") : "";
+        $("dev-pwd-input").value = dev ? (dev.password || "") : "";
+        $("dev-deviceid-wrap").classList.toggle("hidden", $("dev-mode-input").value !== "relay");
+        $("device-modal").classList.remove("hidden");
+      }
+
+      function closeDeviceModal() { $("device-modal").classList.add("hidden"); }
+
+      // --- Event Wiring ---
+      document.querySelectorAll("[data-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+      });
+
+      $("device-search").addEventListener("input", renderDevices);
+      $("os-filter").addEventListener("change", renderDevices);
+      $("refresh-devices-btn").addEventListener("click", () => {
+        showToast("正在检测设备在线状态...");
+        probeAllDevices();
+      });
+      $("open-add-device-btn").addEventListener("click", () => openDeviceModal(null));
+      $("close-device-modal").addEventListener("click", closeDeviceModal);
+
+      $("dev-mode-input").addEventListener("change", () => {
+        const isRelay = $("dev-mode-input").value === "relay";
+        $("dev-deviceid-wrap").classList.toggle("hidden", !isRelay);
+        if (isRelay && !$("dev-addr-input").value.trim() && settings.relayUrl) {
+          $("dev-addr-input").value = settings.relayUrl;
+        }
+      });
+
+      $("save-device-btn").addEventListener("click", async () => {
+        const editId = $("edit-dev-id").value;
+        const name = $("dev-name-input").value.trim();
+        const os = $("dev-os-input").value;
+        const mode = $("dev-mode-input").value;
+        const addr = $("dev-addr-input").value.trim();
+        const deviceId = $("dev-deviceid-input").value.trim();
+        const password = $("dev-pwd-input").value;
+
+        if (!name || !addr) { showToast("请填写设备名称和服务端地址"); return; }
+        if (mode === "relay" && !deviceId) { showToast("中继模式请填写目标设备 ID"); return; }
+        if (!parseEndpoint(addr, mode, deviceId)) { showToast("服务端地址格式不正确"); return; }
+
+        let targetDev;
+        if (editId) {
+          const idx = devices.findIndex((x) => x.id === editId);
+          if (idx >= 0) {
+            devices[idx] = { id: editId, name, os, mode, addr, deviceId, password };
+            targetDev = devices[idx];
+          }
+        } else {
+          targetDev = { id: "dev-" + Date.now(), name, os, mode, addr, deviceId, password };
+          devices.unshift(targetDev);
+        }
+        saveDevices();
+        closeDeviceModal();
+        renderDevices();
+        showToast(editId ? `已更新设备：${name}` : `已添加设备：${name}`);
+        if (targetDev) { await probeDevice(targetDev); renderDevices(); }
+      });
+
+      // Same-Origin Banner
+      function buildOriginDevice() {
+        const isRelay = originInfo && originInfo.mode === "relay";
+        return {
+          id: "__origin__",
+          _ephemeral: true,
+          name: isRelay ? ($("origin-device-id").value.trim() || "中继设备") : (originInfo.hostname || location.host),
+          os: (originInfo && originInfo.platform) || "Linux",
+          mode: isRelay ? "relay" : "direct",
+          addr: location.origin,
+          deviceId: isRelay ? $("origin-device-id").value.trim() : ""
+        };
+      }
+      $("origin-connect-btn").addEventListener("click", () => {
+        const dev = buildOriginDevice();
+        const pwd = $("origin-password").value;
+        if (!pwd) { showToast("请输入访问密码"); return; }
+        startRemoteSession(dev, pwd, false);
+      });
+      $("origin-files-btn").addEventListener("click", () => {
+        const dev = buildOriginDevice();
+        const pwd = $("origin-password").value;
+        if (!pwd) { showToast("请输入访问密码"); return; }
+        startRemoteSession(dev, pwd, true);
+      });
+      $("origin-password").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") $("origin-connect-btn").click();
+      });
+
+      // Quick Connect
+      $("assist-mode").addEventListener("change", () => {
+        const isRelay = $("assist-mode").value === "relay";
+        $("assist-devid-wrap").classList.toggle("hidden", !isRelay);
+        if (isRelay && !$("assist-url").value.trim() && settings.relayUrl) {
+          $("assist-url").value = settings.relayUrl;
+        }
+      });
+      $("assist-connect-btn").addEventListener("click", () => {
+        const mode = $("assist-mode").value;
+        const addr = $("assist-url").value.trim();
+        const deviceId = $("assist-device-id").value.trim();
+        const password = $("assist-password").value;
+        if (!addr) { showToast("请输入服务端地址"); return; }
+        if (mode === "relay" && !deviceId) { showToast("中继模式请输入目标设备 ID"); return; }
+        if (!password) { showToast("请输入访问密码"); return; }
+
+        const dev = {
+          id: "dev-" + Date.now(),
+          _ephemeral: !$("assist-save-cb").checked,
+          name: mode === "relay" ? deviceId : addr.replace(/^https?:\/\//, ""),
+          os: "Windows",
+          mode,
+          addr,
+          deviceId,
+          password: $("assist-save-cb").checked ? password : ""
+        };
+        if ($("assist-save-cb").checked) {
+          devices.unshift(dev);
+          saveDevices();
+          renderDevices();
+        }
+        startRemoteSession(dev, password, false);
+      });
+
+      document.querySelectorAll(".copy-cmd-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const text = $(btn.dataset.target).textContent;
+          if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+          showToast("命令已复制到剪贴板");
+        });
+      });
+
+      // Standalone File Hub
+      $("hub-connect-btn").addEventListener("click", () => {
+        const val = $("hub-device-select").value;
+        if (!val) { showToast("请先添加或选择设备"); return; }
+        if (val === "__origin__" && originInfo) {
+          const dev = buildOriginDevice();
+          if (dev.mode === "relay" && !dev.deviceId) {
+            const devId = window.prompt("请输入目标设备 ID（中继模式）：");
+            if (!devId) return;
+            dev.deviceId = devId.trim();
+            dev.name = dev.deviceId;
+          }
+          connectHubWithPrompt(dev);
+          return;
+        }
+        const dev = devices.find((d) => d.id === val);
+        if (dev) connectHubWithPrompt(dev);
+      });
+      $("hub-disconnect-btn").addEventListener("click", () => closeHubConnection(false));
+      $("hub-up-btn").addEventListener("click", () => sendHubWs({ type: "file_list", path: hub.parentPath }));
+      $("hub-refresh-btn").addEventListener("click", () => sendHubWs({ type: "file_list", path: hub.remotePath }));
+      $("hub-mkdir-btn").addEventListener("click", () => {
+        const name = window.prompt("输入新文件夹名称：");
+        if (name && name.trim()) sendHubWs({ type: "file_mkdir", dir: hub.remotePath, name: name.trim() });
+      });
+      $("hub-filter-input").addEventListener("input", renderHubFilesFiltered);
+      $("hub-upload-input").addEventListener("change", (e) => {
+        if (hub.authed && e.target.files && e.target.files.length) {
+          enqueueUploads(hub, e.target.files, sendHubWs, updateHubProgress);
+        }
+        e.target.value = "";
+      });
+
+      // Settings & Backup
+      function populateSettingsForm() {
+        $("setting-transport").value = settings.transport;
+        $("setting-fps").value = String(settings.fps);
+        $("setting-scale").value = String(settings.scale);
+        $("setting-quality").value = String(settings.quality);
+        $("setting-adaptive").checked = settings.adaptiveQuality !== false;
+        $("setting-reconnect").checked = settings.autoReconnect !== false;
+        $("setting-relay-url").value = settings.relayUrl || "";
+      }
+      $("save-settings-btn").addEventListener("click", () => {
+        settings.transport = $("setting-transport").value;
+        settings.fps = Number($("setting-fps").value);
+        settings.scale = Number($("setting-scale").value);
+        settings.quality = Number($("setting-quality").value);
+        settings.adaptiveQuality = $("setting-adaptive").checked;
+        settings.autoReconnect = $("setting-reconnect").checked;
+        settings.relayUrl = $("setting-relay-url").value.trim();
+        saveSettings();
+        showToast("设置已保存");
+      });
+      $("export-config-btn").addEventListener("click", () => {
+        // Strip passwords by default on export for safety
+        const sanitized = devices.map((d) => ({
+          id: d.id, name: d.name, os: d.os, mode: d.mode, addr: d.addr, deviceId: d.deviceId || ""
+        }));
+        const payload = JSON.stringify({ version: "2.2", settings, devices: sanitized }, null, 2);
+        triggerBlobDownload([payload], "omnidesk-devices-backup.json");
+        showToast("已导出设备配置（默认不含明文密码）");
+      });
+      $("import-config-input").addEventListener("change", async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        try {
+          const parsed = JSON.parse(await f.text());
+          if (Array.isArray(parsed.devices)) {
+            const existingIds = new Set(devices.map((d) => d.id));
+            let added = 0;
+            parsed.devices.forEach((d) => {
+              if (d && d.name && d.addr && !existingIds.has(d.id)) {
+                devices.push({
+                  id: d.id || ("dev-" + Date.now() + "-" + added),
+                  name: String(d.name),
+                  os: String(d.os || "Windows"),
+                  mode: d.mode === "relay" ? "relay" : "direct",
+                  addr: String(d.addr),
+                  deviceId: String(d.deviceId || ""),
+                  password: ""
+                });
+                added++;
+              }
+            });
+            saveDevices();
+            renderDevices();
+            if (parsed.settings && typeof parsed.settings === "object") {
+              settings = Object.assign({}, defaultSettings, parsed.settings);
+              saveSettings();
+              populateSettingsForm();
+            }
+            showToast(`已导入 ${added} 台设备`);
+          } else {
+            showToast("配置文件格式无效");
+          }
+        } catch (_) {
+          showToast("解析 JSON 文件失败");
+        }
+        e.target.value = "";
+      });
+
+      // Password Modal
+      $("close-pwd-modal").addEventListener("click", closePwdModal);
+      $("pwd-modal-confirm").addEventListener("click", submitPwdModal);
+      $("pwd-modal-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") submitPwdModal();
+      });
+
+      // Session Controls
+      $("sess-mode-select").addEventListener("change", async () => {
+        if ($("sess-mode-select").value === "webrtc") {
+          if (!sess.webrtcAvailable) {
+            showToast("被控端未安装 WebRTC 依赖，保持 JPEG 模式");
+            $("sess-mode-select").value = "jpeg";
+            return;
+          }
+          sendSessWs({ type: "stream_mode", mode: "webrtc" });
+          await startWebRTC();
+        } else {
+          switchToJpeg("JPEG 智能省流");
+        }
+      });
+      [$("sess-monitor-select"), $("sess-fps-select"), $("sess-scale-select")].forEach((el) => {
+        el.addEventListener("change", sendSessConfig);
+      });
+
+      $("sess-viewonly-btn").addEventListener("click", () => {
+        setViewOnly(!sess.viewOnly);
+        showToast(sess.viewOnly ? "已切换为只读观察模式（屏蔽键鼠操作）" : "已恢复正常控制");
+      });
+      $("sess-screenshot-btn").addEventListener("click", captureRemoteScreenshot);
+      $("sess-info-btn").addEventListener("click", () => {
+        const pop = $("host-info-popover");
+        const opening = pop.classList.contains("hidden");
+        pop.classList.toggle("hidden", !opening);
+        if (opening) sendSessWs({ type: "host_stats_request" });
+      });
+      $("close-info-popover").addEventListener("click", () => $("host-info-popover").classList.add("hidden"));
+
+      // Terminal
+      $("sess-terminal-btn").addEventListener("click", () => toggleSessionDrawer("terminal"));
+      $("close-term-btn").addEventListener("click", () => toggleSessionDrawer("terminal", false));
+      $("clear-term-btn").addEventListener("click", () => { $("term-output").textContent = ""; });
+      function runTerminalCommandStr(cmd) {
+        const clean = String(cmd || "").trim();
+        if (!clean) return;
+        sess.termHistory.push(clean);
+        if (sess.termHistory.length > 50) sess.termHistory.shift();
+        sess.termHistoryIdx = sess.termHistory.length;
+        appendTerminalLine("cmd", "$ " + clean);
+        sendSessWs({ type: "terminal_exec", cmd: clean });
+      }
+      $("term-send-btn").addEventListener("click", () => {
+        const inp = $("term-input");
+        runTerminalCommandStr(inp.value);
+        inp.value = "";
+      });
+      $("term-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          runTerminalCommandStr(e.target.value);
+          e.target.value = "";
+        } else if (e.key === "ArrowUp") {
+          if (sess.termHistory.length && sess.termHistoryIdx > 0) {
+            e.preventDefault();
+            sess.termHistoryIdx--;
+            e.target.value = sess.termHistory[sess.termHistoryIdx];
+          }
+        } else if (e.key === "ArrowDown") {
+          if (sess.termHistoryIdx < sess.termHistory.length - 1) {
+            e.preventDefault();
+            sess.termHistoryIdx++;
+            e.target.value = sess.termHistory[sess.termHistoryIdx];
+          } else {
+            sess.termHistoryIdx = sess.termHistory.length;
+            e.target.value = "";
+          }
+        }
+      });
+      document.querySelectorAll(".term-preset").forEach((btn) => {
+        btn.addEventListener("click", () => runTerminalCommandStr(btn.dataset.cmd));
+      });
+
+      // In-Session File Drawer
+      $("sess-files-btn").addEventListener("click", () => toggleSessionDrawer("files"));
+      $("close-files-btn").addEventListener("click", () => toggleSessionDrawer("files", false));
+      $("sess-files-refresh-btn").addEventListener("click", () => sendSessWs({ type: "file_list", path: sess.remotePath }));
+      $("sess-files-up-btn").addEventListener("click", () => sendSessWs({ type: "file_list", path: sess.parentPath }));
+      $("sess-files-mkdir-btn").addEventListener("click", () => {
+        const name = window.prompt("输入新文件夹名称：");
+        if (name && name.trim()) sendSessWs({ type: "file_mkdir", dir: sess.remotePath, name: name.trim() });
+      });
+      $("sess-file-filter").addEventListener("input", renderSessionFilesFiltered);
+      $("sess-upload-zone").addEventListener("click", () => $("sess-upload-input").click());
+      $("sess-upload-input").addEventListener("change", (e) => {
+        if (e.target.files && e.target.files.length) {
+          enqueueUploads(sess, e.target.files, sendSessWs, updateSessProgress);
+        }
+        e.target.value = "";
+      });
+      $("sess-upload-zone").addEventListener("dragover", (e) => {
+        e.preventDefault();
+        $("sess-upload-zone").classList.add("dragover");
+      });
+      $("sess-upload-zone").addEventListener("dragleave", () => $("sess-upload-zone").classList.remove("dragover"));
+      $("sess-upload-zone").addEventListener("drop", (e) => {
+        e.preventDefault();
+        $("sess-upload-zone").classList.remove("dragover");
+        if (e.dataTransfer.files && e.dataTransfer.files.length) {
+          enqueueUploads(sess, e.dataTransfer.files, sendSessWs, updateSessProgress);
+        }
+      });
+
+      // PiP, Fullscreen, Disconnect, Shortcuts & Clipboard
+      $("sess-pip-btn").addEventListener("click", () => setPipMode(true));
+      $("pip-restore-btn").addEventListener("click", () => setPipMode(false));
+      $("pip-close-btn").addEventListener("click", () => closeRemoteSession(false, true));
+      $("sess-disconnect-btn").addEventListener("click", () => closeRemoteSession(false, true));
+      $("sess-fullscreen-btn").addEventListener("click", () => {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+        else document.exitFullscreen().catch(() => {});
+      });
+
+      document.querySelectorAll("[data-shortcut]").forEach((btn) => {
+        btn.addEventListener("click", () => sendSessInput({ type: "shortcut", name: btn.dataset.shortcut }));
+      });
+      $("sess-send-text-btn").addEventListener("click", () => {
+        const inp = $("sess-text-input");
+        if (inp.value) { sendSessInput({ type: "type_text", text: inp.value }); inp.value = ""; }
+      });
+      $("sess-send-clip-btn").addEventListener("click", () => {
+        const inp = $("sess-text-input");
+        if (inp.value) {
+          sendSessWs({ type: "clipboard_set", text: inp.value });
+          showToast("已推送到远端剪贴板");
+          inp.value = "";
+        }
+      });
+      $("sess-pull-clip-btn").addEventListener("click", () => {
+        sendSessWs({ type: "clipboard_get" });
+      });
+      $("sess-clipsync-btn").addEventListener("click", () => {
+        if (!sess.clipboardAvailable) {
+          showToast("被控端未安装 pyperclip，无法自动同步剪贴板");
+          return;
+        }
+        sess.clipboardSync = !sess.clipboardSync;
+        $("sess-clipsync-btn").classList.toggle("active", sess.clipboardSync);
+        sendSessWs({ type: "clipboard_sync", enabled: sess.clipboardSync });
+        showToast(sess.clipboardSync ? "已开启双向剪贴板自动同步" : "已关闭剪贴板自动同步");
+      });
+
+      if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      }
+
+      loadStorage();
+      populateSettingsForm();
+      renderDevices();
+      detectSameOriginServer();
+      if (devices.length) probeAllDevices();
+    })();
+  </script>
+</body>
+</html>

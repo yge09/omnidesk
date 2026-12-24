@@ -1,0 +1,16 @@
+{
+  "name": "OmniDesk 远程控制",
+  "short_name": "OmniDesk",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b0f17",
+  "theme_color": "#00d8a6",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
