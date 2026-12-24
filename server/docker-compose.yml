@@ -4,8 +4,11 @@ services:
     container_name: omnidesk-relay
     restart: unless-stopped
     environment:
-      # 强烈建议设置随机强密钥，被控端启动时传入相同的 --relay-token 或 OMNIDESK_RELAY_TOKEN
+      # 强烈建议设置随机强密钥，被控端注册与多端云同步均使用此密钥
       OMNIDESK_RELAY_TOKEN: "${OMNIDESK_RELAY_TOKEN:-}"
+      OMNIDESK_DATA_DIR: "/data"
+    volumes:
+      - omnidesk_relay_data:/data
     ports:
       - "127.0.0.1:8765:8765"
 
@@ -21,3 +24,6 @@ services:
   #     - "--user=omnidesk:ChangeThisStrongSecret"
   #     - "--lt-cred-mech"
   #     - "--no-cli"
+
+volumes:
+  omnidesk_relay_data:

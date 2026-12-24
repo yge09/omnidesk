@@ -8,9 +8,12 @@ import unittest
 from pathlib import Path
 
 from file_manager import FileTransferManager
+from port_forward import TunnelManager
 from protocol import (
     AuthRateLimiter,
+    QUALITY_PRESETS,
     build_connect_code,
+    build_wol_magic_packet,
     clamp_stream_config,
     compute_adaptive_quality,
     discover_host_addresses,
@@ -21,12 +24,15 @@ from protocol import (
     is_allowed_local_origin,
     is_direct_loopback_request,
     load_or_create_host_credentials,
+    normalize_mac_address,
     parse_ice_servers,
     relay_ws_to_http_base,
+    resolve_quality_preset,
     resolve_safe_path,
     verify_password,
     verify_relay_token,
 )
+from webrtc_engine import inject_sdp_bitrate
 
 
 class TestOmniDeskV2(unittest.TestCase):
@@ -175,7 +181,118 @@ class TestOmniDeskV2(unittest.TestCase):
                 mgr.finish_upload(tid)
 
     def test_stream_config_clamp(self) -> None:
-        self.assertEqual(clamp_stream_config(120, 10, 5.0), (30, 20, 1.0))
+        self.assertEqual(clamp_stream_config(240, 10, 5.0), (144, 20, 1.0))
+        self.assertEqual(clamp_stream_config(144, 90, 1.0), (144, 90, 1.0))
+
+    def test_4k144_presets_and_sdp_bitrate(self) -> None:
+        p = resolve_quality_preset("esports_4k144")
+        self.assertIsNotNone(p)
+        assert p is not None
+        self.assertEqual(p["fps"], 144)
+        self.assertEqual(p["max_height"], 2160)
+        self.assertEqual(p["bitrate_kbps"], 40000)
+        self.assertIn("eco", QUALITY_PRESETS)
+
+        sample_sdp = (
+            "v=0\r\n"
+            "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+            "c=IN IP4 0.0.0.0\r\n"
+            "a=fmtp:96 level-asymmetry-allowed=1\r\n"
+        )
+        boosted = inject_sdp_bitrate(sample_sdp, 40000)
+        self.assertIn("b=AS:40000", boosted)
+        self.assertIn("x-google-max-bitrate=40000", boosted)
+
+    def test_wol_magic_packet_builder(self) -> None:
+        self.assertEqual(normalize_mac_address("aa-bb-cc-dd-ee-ff"), "AA:BB:CC:DD:EE:FF")
+        pkt = build_wol_magic_packet("aa:bb:cc:dd:ee:ff")
+        self.assertEqual(len(pkt), 102)
+        self.assertTrue(pkt.startswith(b"\xff" * 6))
+        with self.assertRaises(ValueError):
+            normalize_mac_address("invalid-mac")
+
+    def test_resumable_upload_and_streaming_download_ticket(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mgr = FileTransferManager(root)
+            payload = b"0123456789ABCDEF" * 5000  # 80 KB
+            expected_sha = hashlib.sha256(payload).hexdigest()
+
+            # First attempt uploads half then disconnects (resumable preserves .part)
+            r1 = mgr.start_upload("big", "archive.bin", len(payload), owner_id="c1", resume=True)
+            self.assertEqual(r1["resume_offset"], 0)
+            half = len(payload) // 2
+            mgr.write_upload_chunk(r1["transfer_id"], base64.b64encode(payload[:half]).decode("ascii"))
+            mgr.abort_client_uploads("c1")
+
+            # Second attempt resumes cleanly from midpoint
+            r2 = mgr.start_upload("big", "archive.bin", len(payload), owner_id="c2", resume=True)
+            self.assertEqual(r2["resume_offset"], half)
+            mgr.write_upload_chunk(r2["transfer_id"], base64.b64encode(payload[half:]).decode("ascii"))
+            done = mgr.finish_upload(r2["transfer_id"])
+            self.assertEqual(done["sha256"], expected_sha)
+            self.assertEqual(done["size"], len(payload))
+
+            # Zero-RAM HTTP streaming download ticket
+            ticket = mgr.create_download_ticket("big/archive.bin")
+            resolved = mgr.resolve_download_ticket(ticket["ticket"])
+            self.assertIsNotNone(resolved)
+            assert resolved is not None
+            self.assertEqual(resolved.read_bytes(), payload)
+
+    def test_tcp_port_forward_tunnel_roundtrip(self) -> None:
+        from unittest.mock import patch
+
+        class _FakeWriter:
+            def __init__(self, reader: asyncio.StreamReader) -> None:
+                self._reader = reader
+                self.written = bytearray()
+                self.closed = False
+
+            def write(self, data: bytes) -> None:
+                self.written.extend(data)
+                self._reader.feed_data(b"ECHO:" + data)
+
+            async def drain(self) -> None:
+                pass
+
+            def close(self) -> None:
+                if not self.closed:
+                    self.closed = True
+                    self._reader.feed_eof()
+
+            async def wait_closed(self) -> None:
+                pass
+
+        async def _run() -> None:
+            mgr = TunnelManager()
+            received = []
+
+            async def fake_send(msg):
+                received.append(msg)
+
+            async def fake_open_connection(_host, _port):
+                r = asyncio.StreamReader()
+                w = _FakeWriter(r)
+                return r, w
+
+            # Invalid port check
+            bad = await mgr.probe_tcp("127.0.0.1", 70000)
+            self.assertFalse(bad["ok"])
+
+            with patch("asyncio.open_connection", side_effect=fake_open_connection):
+                probe = await mgr.probe_tcp("127.0.0.1", 22)
+                self.assertTrue(probe["ok"])
+
+                await mgr.open_tunnel("client-1", "tun-1", "127.0.0.1", 22, fake_send)
+                self.assertTrue(any(m.get("type") == "tunnel_opened" and m.get("ok") for m in received))
+                await mgr.write_tunnel("tun-1", base64.b64encode(b"ping-omnidesk").decode("ascii"))
+                await asyncio.sleep(0.05)
+                data_msgs = [base64.b64decode(m["data"]) for m in received if m.get("type") == "tunnel_data"]
+                self.assertIn(b"ECHO:ping-omnidesk", b"".join(data_msgs))
+                await mgr.close_client_tunnels("client-1")
+
+        asyncio.run(_run())
 
     def test_uu_style_auto_credentials_and_persistence(self) -> None:
         dev_id = generate_device_id()

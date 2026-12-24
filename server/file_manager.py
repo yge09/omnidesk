@@ -1,4 +1,4 @@
-"""Sandboxed directory browser, CRUD operations, and chunked bidirectional file transfer manager."""
+"""Sandboxed directory browser, CRUD operations, resumable chunked upload, and streaming download manager."""
 
 from __future__ import annotations
 
@@ -6,13 +6,20 @@ import asyncio
 import base64
 import hashlib
 import os
+import secrets
 import shutil
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Coroutine, Dict
+from typing import Any, Callable, Coroutine, Dict, Optional, Tuple
 
-from protocol import FILE_CHUNK_SIZE, MAX_UPLOAD_BYTES, resolve_safe_path
+from protocol import (
+    DOWNLOAD_TICKET_TTL_SECONDS,
+    FILE_CHUNK_SIZE,
+    MAX_UPLOAD_BYTES,
+    resolve_safe_path,
+)
 
 
 @dataclass
@@ -23,17 +30,20 @@ class ActiveUpload:
     temp_path: Path
     expected_size: int
     received_bytes: int
+    resumable: bool
     hasher: Any
     file_obj: Any
 
 
 class FileTransferManager:
-    """Handles directory listing, mkdir/rename/delete, chunked upload, and chunked download within a root folder."""
+    """Handles directory listing, mkdir/rename/delete, resumable chunked upload, and chunked/streaming download."""
 
     def __init__(self, root_dir: Path) -> None:
         self.root_dir = root_dir.resolve()
         self.root_dir.mkdir(parents=True, exist_ok=True)
         self._uploads: Dict[str, ActiveUpload] = {}
+        # token -> (resolved_path, expires_monotonic)
+        self._download_tickets: Dict[str, Tuple[Path, float]] = {}
 
     def _validate_single_name(self, name: str) -> str:
         clean = (name or "").strip()
@@ -48,6 +58,8 @@ class FileTransferManager:
 
         entries = []
         for item in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            if item.name.startswith(".omnidesk.") and item.name.endswith(".part"):
+                continue
             try:
                 st = item.stat()
                 entries.append(
@@ -132,12 +144,47 @@ class FileTransferManager:
             "message": f"已删除: {name}",
         }
 
+    def create_download_ticket(self, rel_path: str) -> Dict[str, Any]:
+        """Issue a short-lived HTTP streaming download ticket (zero browser RAM for multi-GB files)."""
+        target = resolve_safe_path(self.root_dir, rel_path)
+        if not target.exists() or not target.is_file():
+            raise FileNotFoundError(f"File not found: {rel_path}")
+        self._prune_tickets()
+        token = secrets.token_urlsafe(24)
+        self._download_tickets[token] = (target, time.monotonic() + DOWNLOAD_TICKET_TTL_SECONDS)
+        return {
+            "type": "file_download_ticket",
+            "ticket": token,
+            "filename": target.name,
+            "size": target.stat().st_size,
+            "path": rel_path,
+        }
+
+    def _prune_tickets(self) -> None:
+        now = time.monotonic()
+        expired = [tok for tok, (_, exp) in self._download_tickets.items() if exp <= now]
+        for tok in expired:
+            self._download_tickets.pop(tok, None)
+
+    def resolve_download_ticket(self, token: str) -> Optional[Path]:
+        """Resolve a valid (non-expired) streaming download ticket."""
+        self._prune_tickets()
+        entry = self._download_tickets.get(token)
+        if entry is None:
+            return None
+        path, exp = entry
+        if time.monotonic() > exp or not path.exists() or not path.is_file():
+            self._download_tickets.pop(token, None)
+            return None
+        return path
+
     def start_upload(
         self,
         dir_rel_path: str,
         filename: str,
         expected_size: int,
         owner_id: str = "",
+        resume: bool = False,
     ) -> Dict[str, Any]:
         clean_name = Path(filename).name
         if not clean_name or clean_name in {".", ".."}:
@@ -153,8 +200,30 @@ class FileTransferManager:
         )
 
         transfer_id = uuid.uuid4().hex
-        temp_path = target_path.with_name(f".{target_path.name}.{transfer_id[:8]}.part")
-        fobj = open(temp_path, "wb")
+        hasher = hashlib.sha256()
+        resume_offset = 0
+
+        if resume:
+            key_hash = hashlib.sha1(f"{target_path}:{expected_size}".encode("utf-8")).hexdigest()[:12]
+            temp_path = target_path.with_name(f".omnidesk.{key_hash}.part")
+            if temp_path.exists() and temp_path.is_file():
+                existing_size = temp_path.stat().st_size
+                if 0 < existing_size <= expected_size:
+                    with open(temp_path, "rb") as rf:
+                        while True:
+                            blk = rf.read(256 * 1024)
+                            if not blk:
+                                break
+                            hasher.update(blk)
+                    resume_offset = existing_size
+                    fobj = open(temp_path, "ab")
+                else:
+                    fobj = open(temp_path, "wb")
+            else:
+                fobj = open(temp_path, "wb")
+        else:
+            temp_path = target_path.with_name(f".{target_path.name}.{transfer_id[:8]}.part")
+            fobj = open(temp_path, "wb")
 
         self._uploads[transfer_id] = ActiveUpload(
             transfer_id=transfer_id,
@@ -162,14 +231,16 @@ class FileTransferManager:
             target_path=target_path,
             temp_path=temp_path,
             expected_size=expected_size,
-            received_bytes=0,
-            hasher=hashlib.sha256(),
+            received_bytes=resume_offset,
+            resumable=resume,
+            hasher=hasher,
             file_obj=fobj,
         )
         return {
             "type": "file_upload_ready",
             "transfer_id": transfer_id,
             "chunk_size": FILE_CHUNK_SIZE,
+            "resume_offset": resume_offset,
         }
 
     def write_upload_chunk(self, transfer_id: str, data_b64: str) -> Dict[str, Any]:
@@ -178,7 +249,7 @@ class FileTransferManager:
             raise KeyError("Unknown upload transfer_id")
         raw = base64.b64decode(data_b64)
         if up.received_bytes + len(raw) > MAX_UPLOAD_BYTES:
-            self.abort_upload(transfer_id)
+            self.abort_upload(transfer_id, keep_part=False)
             raise ValueError("Upload exceeded maximum allowed size")
         up.file_obj.write(raw)
         up.hasher.update(raw)
@@ -213,30 +284,32 @@ class FileTransferManager:
             "sha256": up.hasher.hexdigest(),
         }
 
-    def abort_upload(self, transfer_id: str) -> None:
+    def abort_upload(self, transfer_id: str, keep_part: bool = False) -> None:
         up = self._uploads.pop(transfer_id, None)
         if up is not None:
             try:
+                up.file_obj.flush()
                 up.file_obj.close()
             except Exception:
                 pass
-            try:
-                if up.temp_path.exists():
-                    up.temp_path.unlink()
-            except OSError:
-                pass
+            if not keep_part:
+                try:
+                    if up.temp_path.exists():
+                        up.temp_path.unlink()
+                except OSError:
+                    pass
 
     def abort_client_uploads(self, owner_id: str) -> None:
-        """Abort and remove temporary files for all incomplete uploads owned by a client."""
+        """Close handles for a disconnected client; preserve resumable .part files for resume, delete non-resumable ones."""
         if not owner_id:
             return
-        to_abort = [tid for tid, up in self._uploads.items() if up.owner_id == owner_id]
-        for tid in to_abort:
-            self.abort_upload(tid)
+        to_abort = [(tid, up.resumable) for tid, up in self._uploads.items() if up.owner_id == owner_id]
+        for tid, is_resumable in to_abort:
+            self.abort_upload(tid, keep_part=is_resumable)
 
     def cleanup_all(self) -> None:
-        for tid in list(self._uploads.keys()):
-            self.abort_upload(tid)
+        for tid, up in list(self._uploads.items()):
+            self.abort_upload(tid, keep_part=up.resumable)
 
     async def stream_download(
         self,

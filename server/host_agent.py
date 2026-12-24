@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""OmniDesk v2.3 Cross-Platform Host Agent (UU-style Auto ID/Password + WebRTC + Smart JPEG + File Manager + 2-Way Clipboard + Terminal)."""
+"""OmniDesk v3.0 Cross-Platform Host Agent.
+
+Features:
+- 4K 144Hz selectable quality presets (optional Windows DXGI dxcam + thread-safe mss)
+- WebRTC video + optional system audio + DataChannel input + smart deduplicated JPEG fallback
+- UU-style zero-arg auto Device ID, readable password, LAN/Tailscale IP discovery & local control API
+- WOL Wake-on-LAN proxy & remote power management (lock / sleep / reboot / shutdown)
+- Privacy protection (auto-lock on disconnect + host speaker mute)
+- Resumable chunked uploads + zero-RAM HTTP streaming downloads + full file CRUD
+- Multiplexed TCP port forwarding / tunneling (SSH / HTTP / DB)
+- Two-way clipboard sync, remote shell terminal, assist chat & whiteboard annotations
+"""
 
 from __future__ import annotations
 
@@ -14,6 +25,7 @@ import platform
 import shlex
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -26,6 +38,7 @@ from aiohttp import WSMsgType, web
 from PIL import Image
 
 from file_manager import FileTransferManager
+from port_forward import TunnelManager
 from protocol import (
     AuthRateLimiter,
     DEFAULT_FPS,
@@ -33,12 +46,17 @@ from protocol import (
     DEFAULT_SCALE,
     DEFAULT_STUN_URL,
     MAX_CLIPBOARD_CHARS,
+    MAX_FPS,
     MAX_TERMINAL_OUTPUT_BYTES,
+    QUALITY_PRESETS,
     TERMINAL_TIMEOUT_SECONDS,
     build_connect_code,
+    clamp_bitrate_kbps,
+    clamp_max_height,
     clamp_stream_config,
     compute_adaptive_quality,
     default_host_config_path,
+    detect_primary_mac,
     discover_host_addresses,
     extract_client_ip,
     format_device_id,
@@ -48,9 +66,11 @@ from protocol import (
     load_or_create_host_credentials,
     parse_ice_servers,
     relay_ws_to_http_base,
+    resolve_quality_preset,
+    send_wol_magic_packet,
     verify_password,
 )
-from webrtc_engine import WEBRTC_AVAILABLE, WebRTCSessionManager
+from webrtc_engine import AUDIO_CAPTURE_AVAILABLE, WEBRTC_AVAILABLE, WebRTCSessionManager
 
 logging.basicConfig(
     level=logging.INFO,
@@ -65,6 +85,11 @@ try:
     import mss
 except ImportError:
     mss = None  # type: ignore
+
+try:
+    import dxcam  # Optional Windows DXGI Desktop Duplication for true 120-144Hz 4K capture
+except Exception:
+    dxcam = None  # type: ignore
 
 try:
     import numpy as np
@@ -86,6 +111,82 @@ except ImportError:
     pyperclip = None  # type: ignore
 
 
+def execute_power_action(action: str) -> Tuple[bool, str]:
+    """Execute cross-platform OS lock / sleep / reboot / shutdown actions."""
+    sys_name = platform.system()
+    act = (action or "").strip().lower()
+    try:
+        if act == "lock":
+            if sys_name == "Windows":
+                subprocess.Popen(["rundll32.exe", "user32.dll,LockWorkStation"])
+            elif sys_name == "Darwin":
+                subprocess.Popen(["pmset", "displaysleepnow"])
+            else:
+                subprocess.Popen(["loginctl", "lock-session"])
+            return True, "已锁定被控端屏幕"
+
+        if act == "sleep":
+            if sys_name == "Windows":
+                subprocess.Popen(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
+            elif sys_name == "Darwin":
+                subprocess.Popen(["pmset", "sleepnow"])
+            else:
+                subprocess.Popen(["systemctl", "suspend"])
+            return True, "已发送休眠指令"
+
+        if act == "reboot":
+            if sys_name == "Windows":
+                subprocess.Popen(["shutdown", "/r", "/t", "3"])
+            elif sys_name == "Darwin":
+                subprocess.Popen(["osascript", "-e", 'tell app "System Events" to restart'])
+            else:
+                subprocess.Popen(["systemctl", "reboot"])
+            return True, "被控端将在几秒内重启"
+
+        if act == "shutdown":
+            if sys_name == "Windows":
+                subprocess.Popen(["shutdown", "/s", "/t", "5"])
+            elif sys_name == "Darwin":
+                subprocess.Popen(["osascript", "-e", 'tell app "System Events" to shut down'])
+            else:
+                subprocess.Popen(["systemctl", "poweroff"])
+            return True, "被控端将在几秒内关机"
+
+        return False, f"不支持的电源操作: {action}"
+    except Exception as exc:
+        return False, f"执行电源操作失败: {exc}"
+
+
+def set_host_speaker_mute(muted: bool) -> Tuple[bool, str]:
+    """Best-effort cross-platform host speaker mute/unmute for privacy mode."""
+    sys_name = platform.system()
+    try:
+        if sys_name == "Darwin":
+            val = "true" if muted else "false"
+            subprocess.run(["osascript", "-e", f"set volume output muted {val}"], check=True, timeout=3)
+            return True, "已静音被控端扬声器" if muted else "已恢复被控端声音"
+        if sys_name == "Linux":
+            val = "1" if muted else "0"
+            if shutil.which("pactl"):
+                subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", val], check=True, timeout=3)
+                return True, "已静音被控端扬声器" if muted else "已恢复被控端声音"
+            if shutil.which("amixer"):
+                subprocess.run(["amixer", "-q", "sset", "Master", "mute" if muted else "unmute"], check=True, timeout=3)
+                return True, "已静音被控端扬声器" if muted else "已恢复被控端声音"
+            return False, "Linux 缺少 pactl 或 amixer"
+        if sys_name == "Windows":
+            # PowerShell COM audio mute via WScript.Shell Volume Mute key toggle or pycaw if installed
+            ps = (
+                "$obj = New-Object -ComObject WScript.Shell; "
+                "$obj.SendKeys([char]173)"
+            )
+            subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True, timeout=3)
+            return True, "已切换被控端静音状态"
+        return False, f"不支持的系统: {sys_name}"
+    except Exception as exc:
+        return False, f"静音设置失败: {exc}"
+
+
 class HostRuntimeConfig:
     """Mutable runtime host identity, live password, and UU-style connection info."""
 
@@ -99,7 +200,7 @@ class HostRuntimeConfig:
         relay_ws_url: str = "",
         config_path: Optional[Path] = None,
     ) -> None:
-        self.mode = mode  # "direct" or "relay"
+        self.mode = mode
         self.device_id = device_id
         self.password = password
         self.password_source = password_source
@@ -166,6 +267,7 @@ class HostRuntimeConfig:
             "mode": self.mode,
             "hostname": hostname,
             "platform": platform.system(),
+            "mac": net.get("mac", ""),
             "device_id": self.device_id,
             "device_id_formatted": format_device_id(self.device_id),
             "password": pwd,
@@ -174,7 +276,10 @@ class HostRuntimeConfig:
             "primary_url": primary_addr,
             "urls": urls,
             "connect_code": connect_code,
+            "max_fps": MAX_FPS,
+            "capture_backend": "dxcam+mss" if dxcam is not None else "mss",
             "webrtc_available": WEBRTC_AVAILABLE,
+            "audio_available": AUDIO_CAPTURE_AVAILABLE,
             "clipboard_available": pyperclip is not None,
         }
 
@@ -183,12 +288,15 @@ class HostRuntimeConfig:
         lines = [
             "",
             "╔══════════════════════════════════════════════════════════════════╗",
-            "║            OmniDesk v2.3 被控端已就绪（UU 风格快捷连接）         ║",
+            "║        OmniDesk v3.0 被控端已就绪（4K 144Hz · UU 风格全功能）    ║",
             "╠══════════════════════════════════════════════════════════════════╣",
             f"║  本机设备 ID : {info['device_id_formatted']:<49}║",
             f"║  访问验证码  : {info['password']:<49}║",
             f"║  运行模式    : {('公网 VPS 中继' if self.mode == 'relay' else '局域网 / Tailscale 直连'):<45}║",
+            f"║  采集/音视频 : {info['capture_backend']} · 最高 {MAX_FPS}Hz · 音频 {'就绪' if AUDIO_CAPTURE_AVAILABLE else '未装 sounddevice':<22}║",
         ]
+        if info.get("mac"):
+            lines.append(f"║  本机 MAC    : {info['mac']:<49}║")
         for entry in info["urls"][:4]:
             label_txt = f"{entry['label']}: {entry['url']}"
             lines.append(f"║  {label_txt:<64}║")
@@ -201,7 +309,7 @@ class HostRuntimeConfig:
 
 
 class ScreenCapturer:
-    """Thread-safe cross-platform screen capture with fast frame-change deduplication and smart subsampling."""
+    """Thread-safe cross-platform 4K 144Hz-ready screen capturer (optional Windows DXGI dxcam + mss)."""
 
     def __init__(self) -> None:
         if mss is None:
@@ -209,25 +317,34 @@ class ScreenCapturer:
         self._tls = threading.local()
         self.monitor_index = 1
         self._monitors_cache = self._get_sct().monitors
+        self._dx_cam: Any = None
+        if dxcam is not None and platform.system() == "Windows":
+            try:
+                self._dx_cam = dxcam.create(output_color="RGB")
+                logger.info("Windows DXGI dxcam high-refresh capture backend enabled (up to 144Hz)")
+            except Exception as exc:
+                logger.debug("dxcam initialization skipped, using mss: %s", exc)
+                self._dx_cam = None
 
     def _get_sct(self) -> Any:
-        """Return a per-thread mss instance (required for Windows GDI thread safety)."""
         sct = getattr(self._tls, "sct", None)
         if sct is None:
             sct = mss.mss()
             self._tls.sct = sct
         return sct
 
-    def list_monitors(self) -> list[dict[str, int]]:
+    def list_monitors(self) -> list[dict[str, Any]]:
         sct = self._get_sct()
         self._monitors_cache = sct.monitors
-        monitors = []
+        monitors: list[dict[str, Any]] = []
+        multi = len(sct.monitors) > 2
         for idx, mon in enumerate(sct.monitors):
-            if idx == 0 and len(sct.monitors) > 1:
+            if idx == 0 and not multi and len(sct.monitors) > 1:
                 continue
             monitors.append(
                 {
                     "index": idx,
+                    "label": "全部屏幕全景" if idx == 0 and multi else f"屏幕 {idx}",
                     "width": mon["width"],
                     "height": mon["height"],
                     "left": mon["left"],
@@ -244,24 +361,31 @@ class ScreenCapturer:
         self.monitor_index = 1 if len(mons) > 1 else 0
         return mons[self.monitor_index]
 
-    def _shot_to_pil(self, shot: Any, scale: float) -> Image.Image:
-        img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
-        if scale < 0.99:
-            new_w = max(320, int(img.width * scale))
-            new_h = max(180, int(img.height * scale))
+    def _resize_pil(self, img: Image.Image, scale: float, max_height: int = 0) -> Image.Image:
+        eff_scale = float(scale)
+        if max_height > 0 and img.height > max_height:
+            eff_scale = min(eff_scale, max_height / img.height)
+
+        if eff_scale < 0.99:
+            new_w = max(320, int(img.width * eff_scale))
+            new_h = max(180, int(img.height * eff_scale))
             new_w -= new_w % 2
             new_h -= new_h % 2
-            img = img.resize((new_w, new_h), Image.Resampling.BILINEAR)
-        else:
-            even_w = img.width - (img.width % 2)
-            even_h = img.height - (img.height % 2)
-            if even_w != img.width or even_h != img.height:
-                img = img.crop((0, 0, even_w, even_h))
+            return img.resize((new_w, new_h), Image.Resampling.BILINEAR)
+
+        even_w = img.width - (img.width % 2)
+        even_h = img.height - (img.height % 2)
+        if even_w != img.width or even_h != img.height:
+            return img.crop((0, 0, even_w, even_h))
         return img
 
-    def _fast_shot_digest(self, shot: Any, scale: float, quality: int) -> bytes:
+    def _shot_to_pil(self, shot: Any, scale: float, max_height: int = 0) -> Image.Image:
+        img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        return self._resize_pil(img, scale, max_height=max_height)
+
+    def _fast_shot_digest(self, shot: Any, scale: float, quality: int, max_height: int = 0) -> bytes:
         h = hashlib.blake2b(digest_size=16)
-        h.update(f"{self.monitor_index}:{shot.size}:{scale:.2f}:{quality}".encode("ascii"))
+        h.update(f"{self.monitor_index}:{shot.size}:{scale:.2f}:{quality}:{max_height}".encode("ascii"))
         mv = memoryview(shot.bgra)
         h.update(mv[::256])
         return h.digest()
@@ -272,11 +396,11 @@ class ScreenCapturer:
         img.save(buf, format="JPEG", quality=quality, subsampling=subsampling, optimize=False)
         return buf.getvalue()
 
-    def grab_jpeg(self, scale: float, quality: int) -> bytes:
+    def grab_jpeg(self, scale: float, quality: int, max_height: int = 0) -> bytes:
         sct = self._get_sct()
         mon = self.current_monitor()
         shot = sct.grab(mon)
-        img = self._shot_to_pil(shot, scale)
+        img = self._shot_to_pil(shot, scale, max_height=max_height)
         return self._encode_jpeg(img, quality)
 
     def grab_jpeg_if_changed(
@@ -285,23 +409,39 @@ class ScreenCapturer:
         quality: int,
         last_digest: Optional[bytes],
         force: bool = False,
+        max_height: int = 0,
     ) -> Tuple[Optional[bytes], bytes]:
         sct = self._get_sct()
         mon = self.current_monitor()
         shot = sct.grab(mon)
-        digest = self._fast_shot_digest(shot, scale, quality)
+        digest = self._fast_shot_digest(shot, scale, quality, max_height=max_height)
         if not force and last_digest is not None and digest == last_digest:
             return None, digest
-        img = self._shot_to_pil(shot, scale)
+        img = self._shot_to_pil(shot, scale, max_height=max_height)
         return self._encode_jpeg(img, quality), digest
 
-    def grab_rgb_array(self, scale: float) -> Any:
+    def grab_rgb_array(self, scale: float, max_height: int = 0) -> Any:
+        if np is None:
+            raise RuntimeError("Missing 'numpy' for WebRTC video frames.")
+        # Fast-path Windows DXGI capture on primary monitor for 120-144Hz 4K
+        if self._dx_cam is not None and self.monitor_index == 1:
+            try:
+                frame = self._dx_cam.grab()
+                if frame is not None:
+                    h, w = frame.shape[0], frame.shape[1]
+                    needs_resize = scale < 0.99 or (max_height > 0 and h > max_height)
+                    if not needs_resize and (w % 2 == 0) and (h % 2 == 0):
+                        return frame
+                    img = Image.fromarray(frame, mode="RGB")
+                    img = self._resize_pil(img, scale, max_height=max_height)
+                    return np.asarray(img, dtype=np.uint8)
+            except Exception:
+                pass
+
         sct = self._get_sct()
         mon = self.current_monitor()
         shot = sct.grab(mon)
-        img = self._shot_to_pil(shot, scale)
-        if np is None:
-            raise RuntimeError("Missing 'numpy' for WebRTC video frames.")
+        img = self._shot_to_pil(shot, scale, max_height=max_height)
         return np.asarray(img, dtype=np.uint8)
 
 
@@ -323,7 +463,7 @@ _CODE_TO_CHAR = {
 
 
 class InputController:
-    """Cross-platform mouse & keyboard injector with stuck-key prevention and event.code fallback."""
+    """Cross-platform mouse (absolute + trackpad relative) & keyboard injector with stuck-key prevention."""
 
     def __init__(self, capturer: ScreenCapturer) -> None:
         if MouseController is None or KeyboardController is None:
@@ -399,20 +539,28 @@ class InputController:
             return
         if kind == "mouse_move":
             self.mouse.position = self._to_abs(payload["x"], payload["y"])
+        elif kind == "mouse_move_rel":
+            dx = int(round(float(payload.get("dx", 0))))
+            dy = int(round(float(payload.get("dy", 0))))
+            if dx or dy:
+                self.mouse.move(dx, dy)
         elif kind == "mouse_down":
-            self.mouse.position = self._to_abs(payload["x"], payload["y"])
+            if "x" in payload and "y" in payload:
+                self.mouse.position = self._to_abs(payload["x"], payload["y"])
             btn = self.button_map.get(payload.get("button", "left"), Button.left)
             with self._lock:
                 self._pressed_buttons.add(btn)
             self.mouse.press(btn)
         elif kind == "mouse_up":
-            self.mouse.position = self._to_abs(payload["x"], payload["y"])
+            if "x" in payload and "y" in payload:
+                self.mouse.position = self._to_abs(payload["x"], payload["y"])
             btn = self.button_map.get(payload.get("button", "left"), Button.left)
             with self._lock:
                 self._pressed_buttons.discard(btn)
             self.mouse.release(btn)
         elif kind == "mouse_click":
-            self.mouse.position = self._to_abs(payload["x"], payload["y"])
+            if "x" in payload and "y" in payload:
+                self.mouse.position = self._to_abs(payload["x"], payload["y"])
             btn = self.button_map.get(payload.get("button", "left"), Button.left)
             count = int(payload.get("count", 1))
             self.mouse.click(btn, count)
@@ -490,13 +638,18 @@ class InputController:
 
 class SessionState:
     def __init__(self, initial_cwd: Optional[Path] = None) -> None:
+        self.preset = "balanced"
         self.fps = DEFAULT_FPS
         self.quality = DEFAULT_QUALITY
         self.scale = DEFAULT_SCALE
+        self.max_height = 1080
+        self.bitrate_kbps = 4500
         self.adaptive_quality = True
         self.last_rtt_ms = 0.0
         self.jpeg_streaming = False
         self.force_keyframe = True
+        self.audio_enabled = False
+        self.auto_lock_on_disconnect = False
         self.clipboard_sync = False
         self.last_clipboard_hash = ""
         self.terminal_cwd = (initial_cwd or Path.home()).resolve()
@@ -507,7 +660,7 @@ class SessionState:
         return self.quality
 
 
-def collect_host_stats(file_root: Path) -> Dict[str, Any]:
+def collect_host_stats(file_root: Path, capturer: Optional[ScreenCapturer] = None) -> Dict[str, Any]:
     disk = shutil.disk_usage(str(file_root))
     load_avg: Optional[List[float]] = None
     if hasattr(os, "getloadavg"):
@@ -521,12 +674,16 @@ def collect_host_stats(file_root: Path) -> Dict[str, Any]:
         "platform": platform.system(),
         "platform_release": platform.release(),
         "arch": platform.machine(),
+        "mac": detect_primary_mac(),
         "cpu_count": os.cpu_count() or 1,
         "load_avg": load_avg,
         "disk_free_bytes": disk.free,
         "disk_total_bytes": disk.total,
         "python_version": platform.python_version(),
+        "max_fps": MAX_FPS,
+        "capture_backend": "dxcam+mss" if (capturer and capturer._dx_cam is not None) else "mss",
         "webrtc_available": WEBRTC_AVAILABLE,
+        "audio_available": AUDIO_CAPTURE_AVAILABLE,
         "clipboard_available": pyperclip is not None,
     }
 
@@ -671,10 +828,13 @@ async def dispatch_authenticated_message(
     controller: InputController,
     webrtc_mgr: WebRTCSessionManager,
     file_mgr: FileTransferManager,
+    tunnel_mgr: TunnelManager,
     send_json: Callable[[Dict[str, Any]], Coroutine[Any, Any, None]],
+    broadcast_json: Callable[[Dict[str, Any]], Coroutine[Any, Any, None]],
     ensure_jpeg_loop: Callable[[], None],
     bg_tasks: Set[asyncio.Task[Any]],
     terminal_enabled: bool = True,
+    is_direct_mode: bool = True,
 ) -> None:
     msg_type = payload.get("type")
 
@@ -688,7 +848,7 @@ async def dispatch_authenticated_message(
         return
 
     if msg_type == "host_stats_request":
-        await send_json(collect_host_stats(file_mgr.root_dir))
+        await send_json(collect_host_stats(file_mgr.root_dir, capturer))
         return
 
     if msg_type == "request_keyframe":
@@ -696,13 +856,34 @@ async def dispatch_authenticated_message(
         return
 
     if msg_type == "config":
+        if "preset" in payload:
+            preset = resolve_quality_preset(str(payload.get("preset", "")))
+            if preset is not None:
+                state.preset = str(payload["preset"])
+                state.fps = int(preset["fps"])
+                state.quality = int(preset["quality"])
+                state.scale = float(preset["scale"])
+                state.max_height = int(preset["max_height"])
+                state.bitrate_kbps = int(preset["bitrate_kbps"])
         state.fps, state.quality, state.scale = clamp_stream_config(
             payload.get("fps", state.fps),
             payload.get("quality", state.quality),
             payload.get("scale", state.scale),
         )
+        if "max_height" in payload:
+            try:
+                state.max_height = clamp_max_height(int(payload["max_height"]))
+            except (TypeError, ValueError):
+                pass
+        if "bitrate_kbps" in payload:
+            try:
+                state.bitrate_kbps = clamp_bitrate_kbps(int(payload["bitrate_kbps"]))
+            except (TypeError, ValueError):
+                pass
         if "adaptive_quality" in payload:
             state.adaptive_quality = bool(payload["adaptive_quality"])
+        if "audio" in payload:
+            state.audio_enabled = bool(payload["audio"])
         if "monitor_index" in payload:
             try:
                 capturer.monitor_index = int(payload["monitor_index"])
@@ -724,12 +905,16 @@ async def dispatch_authenticated_message(
 
     if msg_type == "webrtc_offer":
         state.jpeg_streaming = False
+        enable_audio = bool(payload.get("audio", state.audio_enabled))
+        state.audio_enabled = enable_audio
         reply = await webrtc_mgr.handle_offer(
             client_id=client_id,
             sdp=str(payload.get("sdp", "")),
             sdp_type=str(payload.get("sdp_type", "offer")),
-            get_config=lambda: (state.fps, state.scale),
+            get_config=lambda: (state.fps, state.scale, state.max_height),
             send_signal=send_json,
+            enable_audio=enable_audio,
+            bitrate_kbps=state.bitrate_kbps,
         )
         await send_json(reply)
         if reply.get("type") == "webrtc_error":
@@ -740,6 +925,86 @@ async def dispatch_authenticated_message(
 
     if msg_type == "webrtc_ice":
         await webrtc_mgr.handle_ice(client_id, payload.get("candidate"))
+        return
+
+    # --- Privacy & Power Management ---
+    if msg_type == "privacy_config":
+        if "auto_lock_on_disconnect" in payload:
+            state.auto_lock_on_disconnect = bool(payload["auto_lock_on_disconnect"])
+        await send_json(
+            {
+                "type": "privacy_status",
+                "auto_lock_on_disconnect": state.auto_lock_on_disconnect,
+            }
+        )
+        return
+
+    if msg_type == "host_audio_mute":
+        muted = bool(payload.get("muted", True))
+        ok, message = set_host_speaker_mute(muted)
+        await send_json({"type": "action_result", "action": "host_audio_mute", "ok": ok, "muted": muted, "message": message})
+        return
+
+    if msg_type == "power_action":
+        act = str(payload.get("action", ""))
+        ok, message = execute_power_action(act)
+        await send_json({"type": "action_result", "action": "power_action", "ok": ok, "message": message})
+        return
+
+    if msg_type == "wol_wake":
+        try:
+            mac = send_wol_magic_packet(
+                str(payload.get("mac", "")),
+                broadcast=str(payload.get("broadcast", "255.255.255.255")),
+                port=int(payload.get("port", 9)),
+            )
+            await send_json({"type": "action_result", "action": "wol_wake", "ok": True, "message": f"已发送 WOL 唤醒包至 {mac}"})
+        except Exception as exc:
+            await send_json({"type": "action_result", "action": "wol_wake", "ok": False, "message": str(exc)})
+        return
+
+    # --- TCP Port Forwarding / Tunneling ---
+    if msg_type == "tunnel_probe":
+        res = await tunnel_mgr.probe_tcp(str(payload.get("host", "127.0.0.1")), int(payload.get("port", 80)))
+        await send_json(res)
+        return
+
+    if msg_type == "tunnel_open":
+        tid = str(payload.get("tunnel_id", ""))
+        target_host = str(payload.get("host", "127.0.0.1"))
+        target_port = int(payload.get("port", 0))
+        _track_background_task(
+            bg_tasks,
+            tunnel_mgr.open_tunnel(client_id, tid, target_host, target_port, send_json),
+        )
+        return
+
+    if msg_type == "tunnel_data":
+        await tunnel_mgr.write_tunnel(str(payload.get("tunnel_id", "")), str(payload.get("data", "")))
+        return
+
+    if msg_type == "tunnel_close":
+        await tunnel_mgr.close_tunnel(str(payload.get("tunnel_id", "")))
+        return
+
+    # --- Assist Chat & Whiteboard Annotation ---
+    if msg_type == "chat_message":
+        text = str(payload.get("text", "")).strip()[:2000]
+        if text:
+            sender = str(payload.get("sender", "控制端"))[:40]
+            logger.info("[Assist Chat] %s: %s", sender, text)
+            await broadcast_json(
+                {
+                    "type": "chat_message",
+                    "sender": sender,
+                    "text": text,
+                    "ts": int(time.time() * 1000),
+                }
+            )
+        return
+
+    if msg_type in ("annotation_stroke", "annotation_clear"):
+        await broadcast_json(payload)
         return
 
     # --- Two-Way Clipboard ---
@@ -808,6 +1073,7 @@ async def dispatch_authenticated_message(
                 str(payload.get("filename", "")),
                 int(payload.get("size", 0)),
                 owner_id=client_id,
+                resume=bool(payload.get("resume", False)),
             )
             await send_json(res)
         except Exception as exc:
@@ -834,7 +1100,19 @@ async def dispatch_authenticated_message(
         return
 
     if msg_type == "file_upload_abort":
-        file_mgr.abort_upload(str(payload.get("transfer_id", "")))
+        file_mgr.abort_upload(str(payload.get("transfer_id", "")), keep_part=False)
+        return
+
+    if msg_type == "file_download_ticket_request":
+        if not is_direct_mode:
+            await send_json({"type": "file_download_ticket", "supported": False, "path": str(payload.get("path", ""))})
+            return
+        try:
+            res = file_mgr.create_download_ticket(str(payload.get("path", "")))
+            res["supported"] = True
+            await send_json(res)
+        except Exception as exc:
+            await send_json({"type": "file_error", "message": str(exc)})
         return
 
     if msg_type == "file_download_request":
@@ -906,7 +1184,6 @@ async def direct_cors_middleware(request: web.Request, handler):
         resp = await handler(request)
 
     if is_local_api:
-        # Strict anti-CSRF CORS: only echo trusted localhost/Tauri desktop origins
         if origin and is_allowed_local_origin(origin):
             resp.headers["Access-Control-Allow-Origin"] = origin
             resp.headers["Vary"] = "Origin"
@@ -914,14 +1191,12 @@ async def direct_cors_middleware(request: web.Request, handler):
             resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
     elif request.path.startswith("/api/"):
         resp.headers["Access-Control-Allow-Origin"] = "*"
-        resp.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
         resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
     return resp
 
 
 def _attach_local_control_routes(app: web.Application, host_cfg: HostRuntimeConfig) -> None:
-    """Attach strictly loopback-only local control endpoints for the UU-style Assist card."""
-
     def _require_loopback(request: web.Request) -> None:
         if not is_direct_loopback_request(request.remote, request.headers):
             raise web.HTTPForbidden(text="Local control API is restricted to 127.0.0.1")
@@ -957,13 +1232,23 @@ def _attach_local_control_routes(app: web.Application, host_cfg: HostRuntimeConf
         host_cfg.set_accepting(enabled)
         return web.json_response(host_cfg.to_local_info())
 
+    async def local_wol_handler(request: web.Request) -> web.Response:
+        _require_loopback(request)
+        body = await request.json()
+        mac = send_wol_magic_packet(
+            str(body.get("mac", "")),
+            broadcast=str(body.get("broadcast", "255.255.255.255")),
+            port=int(body.get("port", 9)),
+        )
+        return web.json_response({"ok": True, "mac": mac, "message": f"已发送 WOL 唤醒包至 {mac}"})
+
     app.router.add_get("/api/local-host-info", local_info_handler)
     app.router.add_post("/api/local-refresh-password", local_refresh_pwd_handler)
     app.router.add_post("/api/local-toggle-accept", local_toggle_accept_handler)
+    app.router.add_post("/api/local-wol", local_wol_handler)
 
 
 async def _start_loopback_control_sidecar(host_cfg: HostRuntimeConfig, port: int) -> Optional[web.AppRunner]:
-    """Run a tiny loopback-only control API alongside relay mode so the local UI can show ID/password."""
     app = web.Application(middlewares=[direct_cors_middleware])
     _attach_local_control_routes(app, host_cfg)
     runner = web.AppRunner(app)
@@ -985,11 +1270,13 @@ def create_direct_app(
     controller: InputController,
     webrtc_mgr: WebRTCSessionManager,
     file_mgr: FileTransferManager,
+    tunnel_mgr: TunnelManager,
     ice_servers: List[Dict[str, Any]],
     terminal_enabled: bool = True,
 ) -> web.Application:
     app = web.Application(middlewares=[direct_cors_middleware])
     limiter = AuthRateLimiter()
+    authed_sockets: Set[web.WebSocketResponse] = set()
 
     async def index_handler(_request: web.Request) -> web.FileResponse:
         return web.FileResponse(WEB_DIR / "index.html")
@@ -1017,15 +1304,29 @@ def create_direct_app(
             {
                 "status": "ok",
                 "mode": "direct",
-                "version": "2.3",
+                "version": "3.0",
                 "hostname": socket.gethostname(),
                 "platform": platform.system(),
+                "mac": detect_primary_mac(),
+                "max_fps": MAX_FPS,
                 "accepting_connections": host_cfg.accepting_connections,
                 "webrtc_available": WEBRTC_AVAILABLE,
+                "audio_available": AUDIO_CAPTURE_AVAILABLE,
                 "terminal_enabled": terminal_enabled,
                 "clipboard_available": pyperclip is not None,
             }
         )
+
+    async def file_download_handler(request: web.Request) -> web.StreamResponse:
+        """Zero-RAM HTTP streaming download authenticated by short-lived ticket."""
+        ticket = request.query.get("ticket", "").strip()
+        target = file_mgr.resolve_download_ticket(ticket)
+        if target is None:
+            raise web.HTTPForbidden(text="Invalid or expired download ticket")
+        encoded_name = urllib.parse.quote(target.name)
+        resp = web.FileResponse(target)
+        resp.headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{encoded_name}"
+        return resp
 
     async def ws_handler(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(max_msg_size=8 * 1024 * 1024, heartbeat=20)
@@ -1040,6 +1341,14 @@ def create_direct_app(
         async def send_json(data: Dict[str, Any]) -> None:
             if not ws.closed:
                 await ws.send_json(data)
+
+        async def broadcast_json(data: Dict[str, Any]) -> None:
+            for sock in list(authed_sockets):
+                if not sock.closed:
+                    try:
+                        await sock.send_json(data)
+                    except Exception:
+                        pass
 
         async def jpeg_loop() -> None:
             loop = asyncio.get_running_loop()
@@ -1057,6 +1366,7 @@ def create_direct_app(
                         state.effective_quality(),
                         last_digest,
                         force,
+                        state.max_height,
                     )
                     if frame is not None:
                         await ws.send_bytes(frame)
@@ -1066,7 +1376,7 @@ def create_direct_app(
                 except Exception:
                     break
                 elapsed = time.monotonic() - t0
-                await asyncio.sleep(max(0.005, (1.0 / state.fps) - elapsed))
+                await asyncio.sleep(max(0.002, (1.0 / state.fps) - elapsed))
 
         def ensure_jpeg_loop() -> None:
             nonlocal stream_task
@@ -1096,17 +1406,23 @@ def create_direct_app(
                     if verify_password(str(payload.get("password", "")), host_cfg.password):
                         limiter.reset(client_ip)
                         authed = True
+                        authed_sockets.add(ws)
                         await send_json(
                             {
                                 "type": "auth_result",
                                 "ok": True,
                                 "hostname": socket.gethostname(),
                                 "platform": platform.system(),
+                                "mac": detect_primary_mac(),
                                 "monitors": capturer.list_monitors(),
                                 "active_monitor": capturer.monitor_index,
+                                "max_fps": MAX_FPS,
+                                "presets": QUALITY_PRESETS,
                                 "webrtc_available": WEBRTC_AVAILABLE,
+                                "audio_available": AUDIO_CAPTURE_AVAILABLE,
                                 "terminal_enabled": terminal_enabled,
                                 "clipboard_available": pyperclip is not None,
+                                "http_download_supported": True,
                                 "cwd": str(state.terminal_cwd),
                                 "ice_servers": ice_servers,
                             }
@@ -1132,12 +1448,16 @@ def create_direct_app(
                     controller,
                     webrtc_mgr,
                     file_mgr,
+                    tunnel_mgr,
                     send_json,
+                    broadcast_json,
                     ensure_jpeg_loop,
                     bg_tasks,
                     terminal_enabled=terminal_enabled,
+                    is_direct_mode=True,
                 )
         finally:
+            authed_sockets.discard(ws)
             state.jpeg_streaming = False
             state.clipboard_sync = False
             if stream_task is not None:
@@ -1146,7 +1466,10 @@ def create_direct_app(
                 task.cancel()
             controller.release_all()
             file_mgr.abort_client_uploads(client_id)
+            await tunnel_mgr.close_client_tunnels(client_id)
             await webrtc_mgr.close_client(client_id)
+            if authed and state.auto_lock_on_disconnect and not authed_sockets:
+                execute_power_action("lock")
         return ws
 
     app.router.add_get("/", index_handler)
@@ -1154,6 +1477,7 @@ def create_direct_app(
     app.router.add_get("/sw.js", sw_handler)
     app.router.add_get("/icon.svg", icon_handler)
     app.router.add_get("/api/health", health_handler)
+    app.router.add_get("/api/file-download", file_download_handler)
     app.router.add_get("/ws/client", ws_handler)
     _attach_local_control_routes(app, host_cfg)
     if WEB_DIR.exists():
@@ -1169,6 +1493,7 @@ async def run_direct_server(
     controller: InputController,
     webrtc_mgr: WebRTCSessionManager,
     file_mgr: FileTransferManager,
+    tunnel_mgr: TunnelManager,
     ice_servers: List[Dict[str, Any]],
     terminal_enabled: bool = True,
 ) -> None:
@@ -1178,6 +1503,7 @@ async def run_direct_server(
         controller=controller,
         webrtc_mgr=webrtc_mgr,
         file_mgr=file_mgr,
+        tunnel_mgr=tunnel_mgr,
         ice_servers=ice_servers,
         terminal_enabled=terminal_enabled,
     )
@@ -1186,14 +1512,6 @@ async def run_direct_server(
     site = web.TCPSite(runner, host, port)
     await site.start()
     host_cfg.print_startup_banner()
-    logger.info(
-        "Platform: %s | WebRTC: %s | Terminal: %s | Clipboard: %s | File Root: %s",
-        platform.system(),
-        "enabled" if WEBRTC_AVAILABLE else "JPEG fallback",
-        "enabled" if terminal_enabled else "disabled",
-        "enabled" if pyperclip is not None else "unavailable",
-        file_mgr.root_dir,
-    )
     await asyncio.Event().wait()
 
 
@@ -1204,6 +1522,7 @@ async def run_relay_agent(
     controller: InputController,
     webrtc_mgr: WebRTCSessionManager,
     file_mgr: FileTransferManager,
+    tunnel_mgr: TunnelManager,
     ice_servers: List[Dict[str, Any]],
     relay_token: str = "",
     terminal_enabled: bool = True,
@@ -1232,13 +1551,20 @@ async def run_relay_agent(
                         heartbeat=20,
                         max_msg_size=8 * 1024 * 1024,
                     ) as ws:
-                        logger.info(
-                            "Connected to relay as '%s' (WebRTC: %s | Terminal: %s | File Root: %s)",
-                            host_cfg.device_id,
-                            "enabled" if WEBRTC_AVAILABLE else "JPEG fallback",
-                            "enabled" if terminal_enabled else "disabled",
-                            file_mgr.root_dir,
+                        # Announce rich device metadata to relay Cloud Device Registry
+                        await ws.send_json(
+                            {
+                                "type": "host_hello",
+                                "device_id": host_cfg.device_id,
+                                "hostname": socket.gethostname(),
+                                "platform": platform.system(),
+                                "mac": detect_primary_mac(),
+                                "max_fps": MAX_FPS,
+                                "webrtc_available": WEBRTC_AVAILABLE,
+                                "audio_available": AUDIO_CAPTURE_AVAILABLE,
+                            }
                         )
+                        logger.info("Connected to relay as '%s'", host_cfg.device_id)
                         authed_clients: set[str] = set()
                         client_states: Dict[str, SessionState] = {}
                         client_tasks: Dict[str, Set[asyncio.Task[Any]]] = {}
@@ -1273,6 +1599,7 @@ async def run_relay_agent(
                                         st.effective_quality(),
                                         last_digest,
                                         force,
+                                        st.max_height,
                                     )
                                     if frame is not None:
                                         await ws.send_bytes(frame)
@@ -1282,12 +1609,18 @@ async def run_relay_agent(
                                 except Exception:
                                     break
                                 elapsed = time.monotonic() - t0
-                                await asyncio.sleep(max(0.005, (1.0 / st.fps) - elapsed))
+                                await asyncio.sleep(max(0.002, (1.0 / st.fps) - elapsed))
 
                         def ensure_jpeg_loop() -> None:
                             nonlocal stream_task
                             if active_jpeg_state() is not None and (stream_task is None or stream_task.done()):
                                 stream_task = asyncio.create_task(jpeg_loop())
+
+                        async def broadcast_to_all(data: Dict[str, Any]) -> None:
+                            if not ws.closed:
+                                out = dict(data)
+                                out.pop("_client_id", None)
+                                await ws.send_json(out)
 
                         try:
                             async for msg in ws:
@@ -1298,6 +1631,19 @@ async def run_relay_agent(
                                 except json.JSONDecodeError:
                                     continue
 
+                                msg_type = payload.get("type")
+                                # Relay server can ask an online host to broadcast a WOL packet on its LAN
+                                if msg_type == "relay_wol_proxy":
+                                    try:
+                                        send_wol_magic_packet(
+                                            str(payload.get("mac", "")),
+                                            broadcast=str(payload.get("broadcast", "255.255.255.255")),
+                                            port=int(payload.get("port", 9)),
+                                        )
+                                    except Exception as exc:
+                                        logger.warning("Relay WOL proxy failed: %s", exc)
+                                    continue
+
                                 client_id = str(payload.get("_client_id", "default"))
 
                                 async def send_to_client(data: Dict[str, Any], cid: str = client_id) -> None:
@@ -1306,17 +1652,22 @@ async def run_relay_agent(
                                         out["_client_id"] = cid
                                         await ws.send_json(out)
 
-                                msg_type = payload.get("type")
                                 if msg_type == "client_disconnected":
+                                    was_authed = client_id in authed_clients
                                     authed_clients.discard(client_id)
                                     removed = client_states.pop(client_id, None)
+                                    should_lock = False
                                     if removed is not None:
                                         removed.clipboard_sync = False
+                                        should_lock = removed.auto_lock_on_disconnect
                                     for task in list(client_tasks.pop(client_id, set())):
                                         task.cancel()
                                     controller.release_all()
                                     file_mgr.abort_client_uploads(client_id)
+                                    await tunnel_mgr.close_client_tunnels(client_id)
                                     await webrtc_mgr.close_client(client_id)
+                                    if was_authed and should_lock and not authed_clients:
+                                        execute_power_action("lock")
                                     continue
 
                                 if msg_type == "pause_stream":
@@ -1349,11 +1700,16 @@ async def run_relay_agent(
                                                 "ok": True,
                                                 "hostname": socket.gethostname(),
                                                 "platform": platform.system(),
+                                                "mac": detect_primary_mac(),
                                                 "monitors": capturer.list_monitors(),
                                                 "active_monitor": capturer.monitor_index,
+                                                "max_fps": MAX_FPS,
+                                                "presets": QUALITY_PRESETS,
                                                 "webrtc_available": WEBRTC_AVAILABLE,
+                                                "audio_available": AUDIO_CAPTURE_AVAILABLE,
                                                 "terminal_enabled": terminal_enabled,
                                                 "clipboard_available": pyperclip is not None,
+                                                "http_download_supported": False,
                                                 "cwd": str(st.terminal_cwd),
                                                 "ice_servers": ice_servers,
                                             }
@@ -1385,10 +1741,13 @@ async def run_relay_agent(
                                     controller,
                                     webrtc_mgr,
                                     file_mgr,
+                                    tunnel_mgr,
                                     send_to_client,
+                                    broadcast_to_all,
                                     ensure_jpeg_loop,
                                     bg_tasks,
                                     terminal_enabled=terminal_enabled,
+                                    is_direct_mode=False,
                                 )
                         finally:
                             for st in client_states.values():
@@ -1401,6 +1760,7 @@ async def run_relay_agent(
                                     task.cancel()
                             controller.release_all()
                             file_mgr.cleanup_all()
+                            await tunnel_mgr.close_all()
                             await webrtc_mgr.close_all()
             except Exception as exc:
                 logger.warning("Relay connection lost (%s). Reconnecting in 5s...", exc)
@@ -1412,7 +1772,7 @@ async def run_relay_agent(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="OmniDesk v2.3 Host Agent — run with zero arguments for UU-style auto ID/password!"
+        description="OmniDesk v3.0 Host Agent — run with zero arguments for UU-style auto ID/password!"
     )
     mode = parser.add_mutually_exclusive_group(required=False)
     mode.add_argument("--direct", action="store_true", help="Embedded Web/WS server (default if --relay is omitted)")
@@ -1420,11 +1780,7 @@ def main() -> None:
 
     parser.add_argument("--host", default="0.0.0.0", help="Bind address for direct mode (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8765, help="Port for direct mode / local control API (default: 8765)")
-    parser.add_argument(
-        "--device-id",
-        default="",
-        help="Custom Device ID (leave empty to auto-generate a persistent 9-digit UU-style ID)",
-    )
+    parser.add_argument("--device-id", default="", help="Custom Device ID (empty = auto 9-digit UU-style ID)")
     parser.add_argument(
         "--relay-token",
         default=os.environ.get("OMNIDESK_RELAY_TOKEN", ""),
@@ -1433,48 +1789,16 @@ def main() -> None:
     parser.add_argument(
         "--password",
         default=os.environ.get("OMNIDESK_PASSWORD", ""),
-        help="Access password (leave empty to auto-generate & save in ~/.omnidesk/host_config.json)",
+        help="Access password (empty = auto-generate & save in ~/.omnidesk/host_config.json)",
     )
-    parser.add_argument(
-        "--temp-password",
-        action="store_true",
-        help="Generate a one-time temporary password for this session without saving to disk",
-    )
-    parser.add_argument(
-        "--rotate-password",
-        action="store_true",
-        help="Regenerate and persist a new permanent access password",
-    )
-    parser.add_argument(
-        "--config-path",
-        default="",
-        help="Custom path for persistent host_config.json (default: ~/.omnidesk/host_config.json)",
-    )
-    parser.add_argument(
-        "--file-root",
-        default=str(Path.home()),
-        help="Root directory exposed to remote file transfer (default: user home)",
-    )
-    parser.add_argument(
-        "--disable-terminal",
-        action="store_true",
-        help="Disable the built-in remote shell execution feature",
-    )
-    parser.add_argument(
-        "--no-local-api",
-        action="store_true",
-        help="Disable the loopback-only local control API sidecar in relay mode",
-    )
-    parser.add_argument(
-        "--stun",
-        action="append",
-        help=f"STUN server URL (repeatable; default: {DEFAULT_STUN_URL})",
-    )
-    parser.add_argument(
-        "--turn",
-        action="append",
-        help="TURN server spec: turn:host:port|username|credential (repeatable)",
-    )
+    parser.add_argument("--temp-password", action="store_true", help="Generate one-time temporary password")
+    parser.add_argument("--rotate-password", action="store_true", help="Regenerate and persist new permanent password")
+    parser.add_argument("--config-path", default="", help="Custom path for host_config.json")
+    parser.add_argument("--file-root", default=str(Path.home()), help="Sandboxed root directory for file manager")
+    parser.add_argument("--disable-terminal", action="store_true", help="Disable remote shell execution")
+    parser.add_argument("--no-local-api", action="store_true", help="Disable loopback control sidecar in relay mode")
+    parser.add_argument("--stun", action="append", help=f"STUN server URL (default: {DEFAULT_STUN_URL})")
+    parser.add_argument("--turn", action="append", help="TURN spec: turn:host:port|username|credential")
     args = parser.parse_args()
 
     cfg_path = Path(args.config_path).expanduser() if args.config_path else default_host_config_path()
@@ -1502,6 +1826,7 @@ def main() -> None:
     controller = InputController(capturer)
     webrtc_mgr = WebRTCSessionManager(capturer, controller, ice_servers)
     file_mgr = FileTransferManager(Path(args.file_root))
+    tunnel_mgr = TunnelManager()
     terminal_enabled = not args.disable_terminal
 
     try:
@@ -1515,6 +1840,7 @@ def main() -> None:
                     controller,
                     webrtc_mgr,
                     file_mgr,
+                    tunnel_mgr,
                     ice_servers,
                     terminal_enabled=terminal_enabled,
                 )
@@ -1528,6 +1854,7 @@ def main() -> None:
                     controller,
                     webrtc_mgr,
                     file_mgr,
+                    tunnel_mgr,
                     ice_servers,
                     relay_token=args.relay_token,
                     terminal_enabled=terminal_enabled,
@@ -1536,7 +1863,7 @@ def main() -> None:
                 )
             )
     except KeyboardInterrupt:
-        logger.info("OmniDesk v2.3 Host stopped.")
+        logger.info("OmniDesk v3.0 Host stopped.")
     finally:
         controller.release_all()
         file_mgr.cleanup_all()

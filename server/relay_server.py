@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OmniDesk v2 Relay Server — authenticated routing for WebRTC signaling, JPEG frames, and file transfers."""
+"""OmniDesk v3.0 Relay Server — authenticated routing, cloud device sync registry, and WOL proxy."""
 
 from __future__ import annotations
 
@@ -7,13 +7,20 @@ import argparse
 import json
 import logging
 import os
+import time
 import uuid
 from pathlib import Path
-from typing import Dict, Set
+from typing import Any, Dict, List, Optional, Set
 
 from aiohttp import WSMsgType, web
 
-from protocol import AuthRateLimiter, extract_client_ip, verify_relay_token
+from protocol import (
+    AuthRateLimiter,
+    extract_client_ip,
+    format_device_id,
+    send_wol_magic_packet,
+    verify_relay_token,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -24,14 +31,89 @@ logger = logging.getLogger("omnidesk.relay")
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
 
+class DeviceRegistry:
+    """Lightweight cloud device directory (like UU account sync) persisted as JSON."""
+
+    def __init__(self, store_path: Optional[Path] = None) -> None:
+        self.store_path = store_path
+        self._devices: Dict[str, Dict[str, Any]] = {}
+        self._load()
+
+    def _load(self) -> None:
+        if not self.store_path or not self.store_path.exists():
+            return
+        try:
+            data = json.loads(self.store_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                self._devices = data
+        except Exception as exc:
+            logger.debug("Could not load device registry: %s", exc)
+
+    def _save(self) -> None:
+        if not self.store_path:
+            return
+        try:
+            self.store_path.parent.mkdir(parents=True, exist_ok=True)
+            self.store_path.write_text(json.dumps(self._devices, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError as exc:
+            logger.debug("Could not persist device registry: %s", exc)
+
+    def upsert_host(self, device_id: str, meta: Dict[str, Any], online: bool = True) -> None:
+        rec = dict(self._devices.get(device_id, {}))
+        rec["device_id"] = device_id
+        rec["device_id_formatted"] = format_device_id(device_id)
+        if meta.get("hostname"):
+            rec["hostname"] = str(meta["hostname"])
+        if meta.get("platform"):
+            rec["platform"] = str(meta["platform"])
+        if meta.get("mac"):
+            rec["mac"] = str(meta["mac"])
+        if "webrtc_available" in meta:
+            rec["webrtc_available"] = bool(meta["webrtc_available"])
+        if "audio_available" in meta:
+            rec["audio_available"] = bool(meta["audio_available"])
+        if "max_fps" in meta:
+            rec["max_fps"] = int(meta["max_fps"])
+        rec["online"] = online
+        rec["last_seen"] = int(time.time())
+        self._devices[device_id] = rec
+        self._save()
+
+    def mark_offline(self, device_id: str) -> None:
+        if device_id in self._devices:
+            self._devices[device_id]["online"] = False
+            self._devices[device_id]["last_seen"] = int(time.time())
+            self._save()
+
+    def list_devices(self, live_hosts: Set[str]) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        for did, rec in sorted(self._devices.items()):
+            item = dict(rec)
+            item["online"] = did in live_hosts
+            out.append(item)
+        # Ensure any connected host without host_hello is still represented
+        for did in sorted(live_hosts):
+            if did not in self._devices:
+                out.append(
+                    {
+                        "device_id": did,
+                        "device_id_formatted": format_device_id(did),
+                        "hostname": did,
+                        "platform": "Unknown",
+                        "online": True,
+                        "last_seen": int(time.time()),
+                    }
+                )
+        return out
+
+
 class RelayHub:
     """Manages active host agents and per-client authenticated controller sessions."""
 
-    def __init__(self) -> None:
+    def __init__(self, registry: DeviceRegistry) -> None:
+        self.registry = registry
         self.hosts: Dict[str, web.WebSocketResponse] = {}
-        # device_id -> {client_id -> ws}
         self.controllers: Dict[str, Dict[str, web.WebSocketResponse]] = {}
-        # device_id -> set of client_ids that have passed host password auth
         self.authed_controllers: Dict[str, Set[str]] = {}
 
     async def register_host(self, device_id: str, ws: web.WebSocketResponse) -> None:
@@ -39,11 +121,13 @@ class RelayHub:
         if old is not None and not old.closed:
             await old.close(code=4000, message=b"Replaced by new host connection")
         self.hosts[device_id] = ws
+        self.registry.upsert_host(device_id, {}, online=True)
         logger.info("Host registered: %s", device_id)
 
     async def unregister_host(self, device_id: str, ws: web.WebSocketResponse) -> None:
         if self.hosts.get(device_id) is ws:
             self.hosts.pop(device_id, None)
+            self.registry.mark_offline(device_id)
             logger.info("Host disconnected: %s", device_id)
             for ctrl in list(self.controllers.get(device_id, {}).values()):
                 if not ctrl.closed:
@@ -61,9 +145,6 @@ class RelayHub:
     def mark_controller_authed(self, device_id: str, client_id: str) -> None:
         if client_id in self.controllers.get(device_id, {}):
             self.authed_controllers.setdefault(device_id, set()).add(client_id)
-
-    def is_controller_authed(self, device_id: str, client_id: str) -> bool:
-        return client_id in self.authed_controllers.get(device_id, set())
 
     def total_authed_controllers(self) -> int:
         return sum(len(s) for s in self.authed_controllers.values())
@@ -89,7 +170,7 @@ async def cors_middleware(request: web.Request, handler):
         resp = await handler(request)
     if request.path.startswith("/api/"):
         resp.headers["Access-Control-Allow-Origin"] = "*"
-        resp.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
         resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Relay-Token"
     return resp
 
@@ -98,11 +179,20 @@ def create_app(
     relay_token: str = "",
     expose_hosts: bool = False,
     trust_proxy: bool = True,
+    data_dir: Optional[Path] = None,
 ) -> web.Application:
     app = web.Application(middlewares=[cors_middleware])
-    hub = RelayHub()
+    store_path = (data_dir / "devices.json") if data_dir else None
+    registry = DeviceRegistry(store_path=store_path)
+    hub = RelayHub(registry)
     host_token_limiter = AuthRateLimiter(max_failures=10, window_seconds=120.0)
     app["hub"] = hub
+
+    def _is_token_authorized(request: web.Request) -> bool:
+        if not relay_token:
+            return True
+        provided = request.headers.get("X-Relay-Token") or request.query.get("token", "")
+        return verify_relay_token(provided, relay_token)
 
     async def index_handler(_request: web.Request) -> web.FileResponse:
         return web.FileResponse(WEB_DIR / "index.html")
@@ -132,7 +222,7 @@ def create_app(
         body = {
             "status": "ok",
             "mode": "relay",
-            "version": "2.2",
+            "version": "3.0",
             "relay_token_required": bool(relay_token),
             "online_host_count": len(hub.hosts),
         }
@@ -140,6 +230,36 @@ def create_app(
             body["online_hosts"] = sorted(hub.hosts.keys())
             body["active_sessions"] = hub.total_authed_controllers()
         return web.json_response(body)
+
+    async def cloud_devices_handler(request: web.Request) -> web.Response:
+        """UU-style Cloud Device Sync API: returns all registered devices with live status."""
+        if not _is_token_authorized(request):
+            raise web.HTTPUnauthorized(text="Invalid or missing X-Relay-Token")
+        return web.json_response(
+            {
+                "status": "ok",
+                "devices": registry.list_devices(set(hub.hosts.keys())),
+            }
+        )
+
+    async def relay_wol_handler(request: web.Request) -> web.Response:
+        """Wake a sleeping PC either directly from relay LAN or via an online proxy host."""
+        if not _is_token_authorized(request):
+            raise web.HTTPUnauthorized(text="Invalid or missing X-Relay-Token")
+        body = await request.json()
+        mac = str(body.get("mac", "")).strip()
+        broadcast = str(body.get("broadcast", "255.255.255.255"))
+        port = int(body.get("port", 9))
+        proxy_id = str(body.get("proxy_device_id", "")).strip()
+
+        if proxy_id and proxy_id in hub.hosts and not hub.hosts[proxy_id].closed:
+            await hub.hosts[proxy_id].send_json(
+                {"type": "relay_wol_proxy", "mac": mac, "broadcast": broadcast, "port": port}
+            )
+            return web.json_response({"ok": True, "message": f"已通过在线节点 {proxy_id} 代发 WOL 唤醒包"})
+
+        norm_mac = send_wol_magic_packet(mac, broadcast=broadcast, port=port)
+        return web.json_response({"ok": True, "mac": norm_mac, "message": f"中继端已广播 WOL 唤醒包至 {norm_mac}"})
 
     async def host_ws_handler(request: web.Request) -> web.WebSocketResponse:
         peer_ip = extract_client_ip(request.remote, request.headers, trust_proxy)
@@ -164,7 +284,6 @@ def create_app(
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.BINARY:
-                    # SECURITY: Broadcast JPEG frames ONLY to authenticated controllers on this device
                     authed_ids = list(hub.authed_controllers.get(device_id, set()))
                     group = hub.controllers.get(device_id, {})
                     for cid in authed_ids:
@@ -181,6 +300,11 @@ def create_app(
                         payload = json.loads(msg.data)
                     except json.JSONDecodeError:
                         continue
+
+                    if payload.get("type") == "host_hello":
+                        registry.upsert_host(device_id, payload, online=True)
+                        continue
+
                     target_cid = payload.pop("_client_id", None)
                     if (
                         target_cid
@@ -268,6 +392,8 @@ def create_app(
     app.router.add_get("/sw.js", sw_handler)
     app.router.add_get("/icon.svg", icon_handler)
     app.router.add_get("/api/health", health_handler)
+    app.router.add_get("/api/devices", cloud_devices_handler)
+    app.router.add_post("/api/wol", relay_wol_handler)
     app.router.add_get("/ws/host", host_ws_handler)
     app.router.add_get("/ws/client", client_ws_handler)
     if WEB_DIR.exists():
@@ -276,24 +402,21 @@ def create_app(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="OmniDesk v2 Relay Server")
+    parser = argparse.ArgumentParser(description="OmniDesk v3.0 Relay Server")
     parser.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8765, help="Listen port (default: 8765)")
     parser.add_argument(
         "--relay-token",
         default=os.environ.get("OMNIDESK_RELAY_TOKEN", ""),
-        help="Shared secret required for host agents to register (or set OMNIDESK_RELAY_TOKEN)",
+        help="Shared secret for host registration & cloud device sync",
     )
     parser.add_argument(
-        "--expose-hosts",
-        action="store_true",
-        help="Expose online device IDs in public /api/health (off by default for privacy)",
+        "--data-dir",
+        default=os.environ.get("OMNIDESK_DATA_DIR", ""),
+        help="Optional directory to persist cloud device registry (devices.json)",
     )
-    parser.add_argument(
-        "--no-trust-proxy",
-        action="store_true",
-        help="Ignore X-Real-IP / X-Forwarded-For headers even from localhost/private proxies",
-    )
+    parser.add_argument("--expose-hosts", action="store_true", help="Expose online device IDs in public /api/health")
+    parser.add_argument("--no-trust-proxy", action="store_true", help="Ignore X-Real-IP / X-Forwarded-For headers")
     args = parser.parse_args()
 
     if not args.relay_token:
@@ -301,11 +424,13 @@ def main() -> None:
             "Running relay WITHOUT --relay-token / OMNIDESK_RELAY_TOKEN. "
             "Set a token before exposing this relay to the public internet!"
         )
-    logger.info("Starting OmniDesk v2.2 Relay Server on http://%s:%d", args.host, args.port)
+    data_dir = Path(args.data_dir).expanduser() if args.data_dir else None
+    logger.info("Starting OmniDesk v3.0 Relay Server on http://%s:%d", args.host, args.port)
     app = create_app(
         relay_token=args.relay_token,
         expose_hosts=args.expose_hosts,
         trust_proxy=not args.no_trust_proxy,
+        data_dir=data_dir,
     )
     web.run_app(app, host=args.host, port=args.port, print=None)
 

@@ -1,4 +1,4 @@
-const CACHE = "omnidesk-v2.3";
+const CACHE = "omnidesk-v3.0";
 self.addEventListener("install", (e) => {
   e.waitUntil(
     caches.open(CACHE).then((c) => c.addAll(["./", "./manifest.json"]).catch(() => {}))

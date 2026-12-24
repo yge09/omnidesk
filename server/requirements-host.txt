@@ -6,3 +6,6 @@ numpy>=1.26.0
 Pillow>=10.0.0
 pynput>=1.7.7
 pyperclip>=1.8.2
+# 可选：启用 WebRTC 音频同步请安装 sounddevice；Windows 4K 144Hz 硬件加速采集可安装 dxcam
+# sounddevice>=0.4.6
+# dxcam>=0.0.5

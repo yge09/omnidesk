@@ -561,6 +561,175 @@
     #stage.view-only #webrtc-video,
     #stage.view-only #screen-img { cursor: default; }
 
+    #stage-zoom-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100%;
+      transform-origin: center center;
+      transition: transform 0.08s ease-out;
+    }
+
+    #annotate-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 18;
+      pointer-events: none;
+    }
+    #annotate-canvas.drawing { pointer-events: auto; cursor: crosshair; }
+
+    .annotate-bar {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 22;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(15, 23, 38, 0.92);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .color-dot {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+    }
+    .color-dot.active { border-color: #fff; }
+
+    /* Virtual Gamepad / Cloud Keyboard Overlay */
+    #game-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 19;
+      pointer-events: none;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      padding: 18px 22px 24px;
+    }
+    .vpad-cluster {
+      pointer-events: auto;
+      display: grid;
+      grid-template-columns: repeat(3, 46px);
+      gap: 6px;
+      user-select: none;
+      touch-action: none;
+    }
+    .vpad-btn {
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      background: rgba(15, 23, 38, 0.72);
+      border: 1px solid rgba(0, 216, 166, 0.45);
+      color: #f8fafc;
+      font-weight: 700;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(6px);
+    }
+    .vpad-btn:active, .vpad-btn.pressed {
+      background: rgba(0, 216, 166, 0.48);
+      transform: scale(0.95);
+    }
+    .vpad-actions {
+      pointer-events: auto;
+      display: grid;
+      grid-template-columns: repeat(3, 52px);
+      gap: 8px;
+      user-select: none;
+      touch-action: none;
+    }
+    .vpad-act {
+      width: 52px;
+      height: 46px;
+      border-radius: 12px;
+      background: rgba(15, 23, 38, 0.72);
+      border: 1px solid rgba(0, 184, 217, 0.48);
+      color: #f8fafc;
+      font-weight: 700;
+      font-size: 11px;
+      backdrop-filter: blur(6px);
+    }
+    .vpad-act:active { background: rgba(0, 184, 217, 0.48); }
+
+    /* Trackpad Virtual Mouse Bar */
+    #trackpad-bar {
+      position: absolute;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 20;
+      display: flex;
+      gap: 8px;
+      background: rgba(15, 23, 38, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 6px 10px;
+    }
+
+    /* Tools Drawer Tabs */
+    .drawer-tabs {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+      background: #0b101b;
+    }
+    .drawer-tab {
+      flex: 1;
+      padding: 8px 6px;
+      font-size: 12px;
+      color: var(--text-dim);
+      border-bottom: 2px solid transparent;
+    }
+    .drawer-tab.active {
+      color: var(--uu-green);
+      border-bottom-color: var(--uu-green);
+      font-weight: 600;
+    }
+    .drawer-pane {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .chat-list {
+      flex: 1;
+      min-height: 200px;
+      max-height: 50vh;
+      overflow-y: auto;
+      background: #070b12;
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .chat-bubble {
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-soft);
+      word-break: break-word;
+    }
+    .cap-btn.rec-on {
+      background: rgba(244, 63, 94, 0.85);
+      color: #fff;
+    }
+
     .stage-status {
       position: absolute;
       inset: 0;
@@ -763,8 +932,8 @@
         <div class="brand">
           <div class="brand-logo uu-gradient">OD</div>
           <div>
-            <div class="brand-title">OmniDesk v2.3</div>
-            <div class="brand-sub">WebRTC · 文件 · 剪贴板 · 终端</div>
+            <div class="brand-title">OmniDesk v3.0</div>
+            <div class="brand-sub">4K 144Hz · 全功能 UU 远控</div>
           </div>
         </div>
         <nav class="nav-list">
@@ -815,6 +984,7 @@
               <option value="Windows">Windows</option>
               <option value="Linux">Linux</option>
             </select>
+            <button id="cloud-sync-btn" class="btn btn-secondary" title="从自建中继服务器同步你的云端设备列表">云端同步</button>
             <button id="refresh-devices-btn" class="btn btn-secondary">检测状态</button>
             <button id="open-add-device-btn" class="btn uu-gradient">+ 添加设备</button>
           </div>
@@ -1019,27 +1189,57 @@
 
           <div class="setting-row">
             <div>
+              <div style="font-weight: 600;">画质与刷新率档位（最高 4K 144Hz）</div>
+              <div style="font-size: 12px; color: var(--text-dim);">一键切换预设画质、分辨率上限与码率；选择后自动填充下方参数</div>
+            </div>
+            <select id="setting-preset" class="select">
+              <option value="eco">省流流畅 (720p · 30Hz)</option>
+              <option value="balanced" selected>高清均衡 (1080p · 60Hz)</option>
+              <option value="hd_2k">2K 超清 (1440p · 60Hz)</option>
+              <option value="ultra_4k60">4K 原画 (2160p · 60Hz)</option>
+              <option value="esports_4k144">4K 144Hz 超高刷 (2160p · 144Hz)</option>
+              <option value="custom">自定义参数</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
               <div style="font-weight: 600;">默认帧率上限</div>
-              <div style="font-size: 12px; color: var(--text-dim);">画面静止时自动跳过编码，动态操作按此上限推送</div>
+              <div style="font-size: 12px; color: var(--text-dim);">支持 15–144 FPS（Windows 安装 dxcam 可发挥 120–144Hz 极限采集）</div>
             </div>
             <select id="setting-fps" class="select">
-              <option value="10">10 FPS（极省流量）</option>
-              <option value="15">15 FPS（弱网推荐）</option>
-              <option value="20">20 FPS（均衡）</option>
-              <option value="30">30 FPS（流畅）</option>
+              <option value="15">15 FPS（弱网）</option>
+              <option value="30">30 FPS（办公）</option>
+              <option value="60" selected>60 FPS（流畅）</option>
+              <option value="90">90 FPS（高刷）</option>
+              <option value="120">120 FPS（电竞）</option>
+              <option value="144">144 FPS（超高刷）</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div style="font-weight: 600;">分辨率上限</div>
+              <div style="font-size: 12px; color: var(--text-dim);">限制远端最大输出垂直分辨率（2160p = 4K）</div>
+            </div>
+            <select id="setting-max-height" class="select">
+              <option value="720">720p (高清)</option>
+              <option value="1080" selected>1080p (全高清)</option>
+              <option value="1440">1440p (2K 超清)</option>
+              <option value="2160">2160p (4K 原画)</option>
+              <option value="0">原生不限</option>
             </select>
           </div>
 
           <div class="setting-row">
             <div>
               <div style="font-weight: 600;">默认画面缩放比例</div>
-              <div style="font-size: 12px; color: var(--text-dim);">高分屏建议 75%–85% 以降低带宽与编码延迟</div>
+              <div style="font-size: 12px; color: var(--text-dim);">4K 原画模式请保持 100%</div>
             </div>
             <select id="setting-scale" class="select">
               <option value="0.5">50%</option>
-              <option value="0.6">60%</option>
-              <option value="0.75">75%</option>
-              <option value="0.85">85%（推荐）</option>
+              <option value="0.65">65%</option>
+              <option value="0.85" selected>85%</option>
               <option value="1.0">100%（原画）</option>
             </select>
           </div>
@@ -1051,10 +1251,20 @@
             </div>
             <select id="setting-quality" class="select">
               <option value="45">45（省流 4:2:0）</option>
-              <option value="65">65（均衡 4:2:0）</option>
-              <option value="80">80（高清 4:2:0）</option>
+              <option value="68" selected>68（均衡 4:2:0）</option>
+              <option value="82">82（高清 4:2:0）</option>
               <option value="90">90（锐利文字 4:4:4）</option>
             </select>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div style="font-weight: 600;">默认开启音频同步</div>
+              <div style="font-size: 12px; color: var(--text-dim);">WebRTC 连接时同步播放远端电脑声音（被控端需装 sounddevice）</div>
+            </div>
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;">
+              <input id="setting-audio" type="checkbox" /> 开启远端声音
+            </label>
           </div>
 
           <div class="setting-row">
@@ -1078,8 +1288,13 @@
           </div>
 
           <div class="field" style="margin: 0;">
-            <label>默认 VPS 中继服务器地址（添加中继设备时自动预填）</label>
+            <label>自建 VPS 中继服务器地址（用于云端同步设备 & 添加中继设备）</label>
             <input id="setting-relay-url" class="input mono" type="text" placeholder="https://remote.example.com" />
+          </div>
+
+          <div class="field" style="margin: 0;">
+            <label>中继云同步口令（对应服务端 OMNIDESK_RELAY_TOKEN，用于跨端同步设备列表与 WOL 代唤醒）</label>
+            <input id="setting-relay-token" class="input mono" type="password" placeholder="输入与你中继服务器一致的 Relay Token" />
           </div>
 
           <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-top: 4px;">
@@ -1131,24 +1346,46 @@
           <option value="webrtc">WebRTC</option>
           <option value="jpeg">JPEG</option>
         </select>
-        <select id="sess-monitor-select" title="切换显示器"></select>
-        <select id="sess-fps-select" title="帧率">
-          <option value="10">10 FPS</option>
-          <option value="15">15 FPS</option>
-          <option value="20" selected>20 FPS</option>
-          <option value="30">30 FPS</option>
+        <select id="sess-preset-select" title="一键画质档位（最高 4K 144Hz）">
+          <option value="eco">720p·30Hz 省流</option>
+          <option value="balanced" selected>1080p·60Hz 均衡</option>
+          <option value="hd_2k">2K·60Hz 超清</option>
+          <option value="ultra_4k60">4K·60Hz 原画</option>
+          <option value="esports_4k144">4K·144Hz 超高刷</option>
+          <option value="custom">自定义</option>
         </select>
-        <select id="sess-scale-select" title="缩放比例">
+        <select id="sess-monitor-select" title="切换显示器/全屏全景"></select>
+        <select id="sess-fps-select" title="目标帧率">
+          <option value="15">15 FPS</option>
+          <option value="30">30 FPS</option>
+          <option value="60" selected>60 FPS</option>
+          <option value="90">90 FPS</option>
+          <option value="120">120 FPS</option>
+          <option value="144">144 FPS</option>
+        </select>
+        <select id="sess-scale-select" title="分辨率缩放">
           <option value="0.5">50%</option>
-          <option value="0.6">60%</option>
-          <option value="0.75">75%</option>
+          <option value="0.65">65%</option>
           <option value="0.85" selected>85%</option>
           <option value="1.0">100%</option>
         </select>
+        <select id="sess-zoom-select" title="视图缩放平移">
+          <option value="1">适应</option>
+          <option value="1.5">150%</option>
+          <option value="2">200%</option>
+          <option value="2.5">250%</option>
+          <option value="3">300%</option>
+        </select>
 
+        <button id="sess-audio-btn" class="cap-btn" title="开启/静音远端电脑声音">声音</button>
+        <button id="sess-trackpad-btn" class="cap-btn" title="切换触控板相对移动模式（适合手机/平板）">触控板</button>
+        <button id="sess-gamepad-btn" class="cap-btn" title="悬浮虚拟游戏键位与手柄映射">键位</button>
+        <button id="sess-annotate-btn" class="cap-btn" title="在画面上画框标注（远程协助白板）">标注</button>
+        <button id="sess-record-btn" class="cap-btn" title="录制远控画面保存为 WebM 视频">录屏</button>
         <button id="sess-viewonly-btn" class="cap-btn" title="只读观察，防止误触远端键鼠">只读</button>
         <button id="sess-screenshot-btn" class="cap-btn" title="保存当前远端画面为 PNG">截屏</button>
         <button id="sess-info-btn" class="cap-btn" title="查看主机系统状态与链路诊断">诊断</button>
+        <button id="sess-tools-btn" class="cap-btn" title="端口映射、隐私锁屏静音、远程电源、协助聊天">工具</button>
         <button id="sess-terminal-btn" class="cap-btn">终端</button>
         <button id="sess-files-btn" class="cap-btn">文件</button>
         <button id="sess-pip-btn" class="cap-btn">小窗</button>
@@ -1160,8 +1397,55 @@
     <div class="session-body">
       <div id="stage">
         <div id="stage-status" class="stage-status">正在建立加密连接与视频流...</div>
-        <video id="webrtc-video" autoplay playsinline muted></video>
-        <img id="screen-img" alt="Remote Desktop" draggable="false" />
+        <div id="stage-zoom-wrap">
+          <video id="webrtc-video" autoplay playsinline muted></video>
+          <audio id="webrtc-audio" autoplay></audio>
+          <img id="screen-img" alt="Remote Desktop" draggable="false" />
+          <canvas id="annotate-canvas"></canvas>
+        </div>
+
+        <!-- Annotation Toolbar -->
+        <div id="annotate-toolbar" class="annotate-bar hidden">
+          <span style="color: var(--text-dim);">白板标注</span>
+          <button class="color-dot active" data-color="#f43f5e" style="background: #f43f5e;"></button>
+          <button class="color-dot" data-color="#00d8a6" style="background: #00d8a6;"></button>
+          <button class="color-dot" data-color="#fbbf24" style="background: #fbbf24;"></button>
+          <button id="annotate-clear-btn" class="btn-ghost" style="padding: 2px 8px; font-size: 11px;">清空</button>
+          <button id="annotate-close-btn" class="btn-ghost" style="padding: 2px 8px; font-size: 11px;">退出</button>
+        </div>
+
+        <!-- Virtual Gamepad / Cloud Keyboard Overlay -->
+        <div id="game-overlay" class="hidden">
+          <div class="vpad-cluster">
+            <div></div>
+            <button class="vpad-btn" data-vkey="w" data-vcode="KeyW">W</button>
+            <div></div>
+            <button class="vpad-btn" data-vkey="a" data-vcode="KeyA">A</button>
+            <button class="vpad-btn" data-vkey="s" data-vcode="KeyS">S</button>
+            <button class="vpad-btn" data-vkey="d" data-vcode="KeyD">D</button>
+            <button class="vpad-btn" data-vkey="Shift" data-vcode="ShiftLeft">Shift</button>
+            <button class="vpad-btn" data-vkey=" " data-vcode="Space">跳</button>
+            <button class="vpad-btn" data-vkey="Control" data-vcode="ControlLeft">Ctrl</button>
+          </div>
+          <div class="vpad-actions">
+            <button class="vpad-act" data-vkey="q" data-vcode="KeyQ">Q</button>
+            <button class="vpad-act" data-vkey="e" data-vcode="KeyE">E</button>
+            <button class="vpad-act" data-vkey="r" data-vcode="KeyR">R</button>
+            <button class="vpad-act" data-vkey="f" data-vcode="KeyF">F</button>
+            <button class="vpad-act" data-vmouse="left">左键</button>
+            <button class="vpad-act" data-vmouse="right">右键</button>
+            <button class="vpad-act" data-vkey="1" data-vcode="Digit1">1</button>
+            <button class="vpad-act" data-vkey="2" data-vcode="Digit2">2</button>
+            <button class="vpad-act" data-vkey="Escape" data-vcode="Escape">Esc</button>
+          </div>
+        </div>
+
+        <!-- Trackpad Virtual Mouse Click Bar -->
+        <div id="trackpad-bar" class="hidden">
+          <button id="tp-left-btn" class="btn btn-secondary" style="padding: 6px 18px; font-size: 12px;">左键</button>
+          <button id="tp-dbl-btn" class="btn btn-ghost" style="padding: 6px 12px; font-size: 12px;">双击</button>
+          <button id="tp-right-btn" class="btn btn-secondary" style="padding: 6px 18px; font-size: 12px;">右键</button>
+        </div>
 
         <!-- Host Diagnostics Popover -->
         <div id="host-info-popover" class="info-popover hidden">
@@ -1172,6 +1456,87 @@
           <div id="host-info-body">正在获取主机状态...</div>
         </div>
       </div>
+
+      <!-- In-Session Multi-Tool Drawer (Port Forwarding / Privacy & Power / Assist Chat) -->
+      <aside id="sess-tools-drawer" class="drawer hidden">
+        <div class="drawer-head">
+          <span>高级工具箱</span>
+          <button id="close-tools-btn" class="btn-ghost">关闭</button>
+        </div>
+        <div class="drawer-tabs">
+          <button class="drawer-tab active" data-tooltab="privacy">隐私与电源</button>
+          <button class="drawer-tab" data-tooltab="tunnel">端口映射</button>
+          <button class="drawer-tab" data-tooltab="chat">协助聊天</button>
+        </div>
+
+        <!-- Pane 1: Privacy, Power & WOL Proxy -->
+        <div id="toolpane-privacy" class="drawer-pane">
+          <div class="card" style="padding: 12px;">
+            <div style="font-weight: 600; font-size: 13px; margin-bottom: 8px;">隐私保护</div>
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 10px; cursor: pointer;">
+              <input id="tool-autolock-cb" type="checkbox" /> 断开远程连接后自动锁屏
+            </label>
+            <div style="display: flex; gap: 6px;">
+              <button id="tool-mute-host-btn" class="btn btn-secondary" style="flex: 1; font-size: 12px; padding: 7px;">静音被控端</button>
+              <button id="tool-unmute-host-btn" class="btn btn-ghost" style="flex: 1; font-size: 12px; padding: 7px;">恢复声音</button>
+            </div>
+          </div>
+
+          <div class="card" style="padding: 12px;">
+            <div style="font-weight: 600; font-size: 13px; margin-bottom: 8px;">远程电源控制</div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+              <button class="btn btn-secondary power-act-btn" data-power="lock" style="font-size: 12px; padding: 7px;">立即锁屏</button>
+              <button class="btn btn-secondary power-act-btn" data-power="sleep" style="font-size: 12px; padding: 7px;">休眠睡眠</button>
+              <button class="btn btn-ghost power-act-btn" data-power="reboot" style="font-size: 12px; padding: 7px; color: #fbbf24;">重启电脑</button>
+              <button class="btn btn-ghost power-act-btn" data-power="shutdown" style="font-size: 12px; padding: 7px; color: #fb7185;">关闭电脑</button>
+            </div>
+          </div>
+
+          <div class="card" style="padding: 12px;">
+            <div style="font-weight: 600; font-size: 13px; margin-bottom: 6px;">局域网 WOL 代唤醒</div>
+            <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 8px;">通过当前在线主机向同局域网内已关机的电脑发送魔术包开机</div>
+            <div style="display: flex; gap: 6px;">
+              <input id="tool-wol-mac" class="input mono" type="text" placeholder="AA:BB:CC:DD:EE:FF" style="font-size: 12px; padding: 6px 8px;" />
+              <button id="tool-wol-send-btn" class="btn uu-gradient" style="font-size: 12px; padding: 6px 12px;">唤醒</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pane 2: TCP Port Forwarding -->
+        <div id="toolpane-tunnel" class="drawer-pane hidden">
+          <div class="card" style="padding: 12px;">
+            <div style="font-weight: 600; font-size: 13px; margin-bottom: 6px;">TCP 端口映射（免公网直连内网服务）</div>
+            <div style="font-size: 11px; color: var(--text-dim); margin-bottom: 10px;">
+              复用当前加密通道，将远端内网端口（SSH 22 / Web 3000 / MySQL 3306）映射到本地端口访问
+            </div>
+            <div class="field">
+              <label>远端目标地址 (host:port)</label>
+              <input id="tunnel-remote-input" class="input mono" type="text" value="127.0.0.1:22" />
+            </div>
+            <div class="field">
+              <label>本机监听端口</label>
+              <input id="tunnel-local-port" class="input mono" type="number" value="2222" />
+            </div>
+            <div style="display: flex; gap: 6px; margin-bottom: 10px;">
+              <button id="tunnel-probe-btn" class="btn btn-secondary" style="flex: 1; font-size: 12px; padding: 7px;">检测远端端口</button>
+              <button id="tunnel-copy-cli-btn" class="btn uu-gradient" style="flex: 1; font-size: 12px; padding: 7px;">复制映射命令</button>
+            </div>
+            <div id="tunnel-probe-status" class="mono" style="font-size: 11px; color: var(--text-dim); margin-bottom: 6px;"></div>
+            <pre id="tunnel-cli-preview" class="code-box mono" style="margin: 0;"></pre>
+          </div>
+        </div>
+
+        <!-- Pane 3: Assist Chat -->
+        <div id="toolpane-chat" class="drawer-pane hidden">
+          <div id="chat-list" class="chat-list">
+            <div style="color: var(--text-muted); text-align: center; padding: 14px 0;">远程协助实时消息窗口</div>
+          </div>
+          <div style="display: flex; gap: 6px;">
+            <input id="chat-input" class="input" type="text" placeholder="输入协作消息回车发送..." style="font-size: 12px; padding: 7px 10px;" />
+            <button id="chat-send-btn" class="btn uu-gradient" style="font-size: 12px; padding: 7px 12px;">发送</button>
+          </div>
+        </div>
+      </aside>
 
       <!-- In-Session Real Remote Terminal Drawer -->
       <aside id="sess-terminal-drawer" class="drawer hidden">
@@ -1303,6 +1668,10 @@
         <input id="dev-deviceid-input" class="input mono" type="text" placeholder="与被控端 --device-id 一致" />
       </div>
       <div class="field">
+        <label>网卡 MAC 地址（可选，用于 WOL 一键远程开机）</label>
+        <input id="dev-mac-input" class="input mono" type="text" placeholder="例如 AA:BB:CC:DD:EE:FF" />
+      </div>
+      <div class="field">
         <label>访问密码（可选，留空则每次连接时输入）</label>
         <input id="dev-pwd-input" class="input" type="password" placeholder="可选保存至本地" />
       </div>
@@ -1337,14 +1706,26 @@
       const STORAGE_DEVICES = "omnidesk_v2_devices";
       const STORAGE_SETTINGS = "omnidesk_v2_settings";
 
+      const QUALITY_PRESETS = {
+        eco: { fps: 30, quality: 45, scale: 0.65, maxHeight: 720, bitrateKbps: 1500 },
+        balanced: { fps: 60, quality: 68, scale: 0.85, maxHeight: 1080, bitrateKbps: 4500 },
+        hd_2k: { fps: 60, quality: 82, scale: 1.0, maxHeight: 1440, bitrateKbps: 10000 },
+        ultra_4k60: { fps: 60, quality: 90, scale: 1.0, maxHeight: 2160, bitrateKbps: 20000 },
+        esports_4k144: { fps: 144, quality: 90, scale: 1.0, maxHeight: 2160, bitrateKbps: 40000 }
+      };
+
       const defaultSettings = {
         transport: "webrtc",
-        fps: 20,
+        preset: "balanced",
+        fps: 60,
+        maxHeight: 1080,
         scale: 0.85,
-        quality: 65,
+        quality: 68,
+        audio: false,
         adaptiveQuality: true,
         autoReconnect: true,
-        relayUrl: ""
+        relayUrl: "",
+        relayToken: ""
       };
 
       let settings = Object.assign({}, defaultSettings);
@@ -1358,17 +1739,36 @@
         pc: null,
         inputDC: null,
         device: null,
+        httpBase: "",
         password: "",
         authed: false,
         manualClose: false,
         reconnectAttempts: 0,
         reconnectTimer: null,
         activeMode: "webrtc",
+        preset: "balanced",
+        maxHeight: 1080,
+        bitrateKbps: 4500,
         webrtcAvailable: false,
+        audioAvailable: false,
+        audioEnabled: false,
+        httpDownloadSupported: false,
         terminalEnabled: true,
         clipboardAvailable: false,
         clipboardSync: false,
         viewOnly: false,
+        trackpadMode: false,
+        gamepadOverlay: false,
+        annotateMode: false,
+        annotateColor: "#f43f5e",
+        zoom: 1,
+        panX: 0,
+        panY: 0,
+        mediaRecorder: null,
+        recordedChunks: [],
+        recCanvasTimer: null,
+        gamepadTimer: null,
+        gamepadPrevBtns: {},
         iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
         jpegFrames: 0,
         jpegBytes: 0,
@@ -1725,6 +2125,15 @@
           });
 
           actions.appendChild(btnConn);
+          if (dev.mac) {
+            const btnWol = document.createElement("button");
+            btnWol.className = "btn btn-ghost";
+            btnWol.style.color = "var(--uu-green)";
+            btnWol.textContent = "开机";
+            btnWol.title = `WOL 远程唤醒 (${dev.mac})`;
+            btnWol.addEventListener("click", () => wakeDeviceByMac(dev));
+            actions.appendChild(btnWol);
+          }
           actions.appendChild(btnFiles);
           actions.appendChild(btnEdit);
           actions.appendChild(btnDel);
@@ -1838,14 +2247,22 @@
       }
 
       function sendSessConfig() {
-        sendSessWs({
+        const presetName = $("sess-preset-select").value;
+        const payload = {
           type: "config",
           fps: Number($("sess-fps-select").value),
-          quality: Number(settings.quality || 65),
+          quality: Number(settings.quality || 68),
           scale: Number($("sess-scale-select").value),
+          max_height: Number(sess.maxHeight || 0),
+          bitrate_kbps: Number(sess.bitrateKbps || 4500),
           adaptive_quality: Boolean(settings.adaptiveQuality),
+          audio: Boolean(sess.audioEnabled),
           monitor_index: Number($("sess-monitor-select").value || 1)
-        });
+        };
+        if (presetName && presetName !== "custom") {
+          payload.preset = presetName;
+        }
+        sendSessWs(payload);
       }
 
       function showSurface(mode) {
@@ -1876,6 +2293,7 @@
         if (sess.inputDC) { try { sess.inputDC.close(); } catch (_) {} sess.inputDC = null; }
         if (sess.pc) { try { sess.pc.close(); } catch (_) {} sess.pc = null; }
         $("webrtc-video").srcObject = null;
+        $("webrtc-audio").srcObject = null;
       }
 
       function switchToJpeg(reasonText) {
@@ -1932,8 +2350,18 @@
           sess.pc = pc;
           sess.inputDC = pc.createDataChannel("input", { ordered: true });
           pc.addTransceiver("video", { direction: "recvonly" });
+          if (sess.audioEnabled && sess.audioAvailable) {
+            pc.addTransceiver("audio", { direction: "recvonly" });
+          }
 
           pc.ontrack = (ev) => {
+            if (ev.track.kind === "audio") {
+              const audio = $("webrtc-audio");
+              audio.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
+              audio.muted = false;
+              audio.play().catch(() => {});
+              return;
+            }
             const video = $("webrtc-video");
             video.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
             video.play().catch(() => {});
@@ -1974,7 +2402,12 @@
 
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
-          sendSessWs({ type: "webrtc_offer", sdp: offer.sdp, sdp_type: offer.type });
+          sendSessWs({
+            type: "webrtc_offer",
+            sdp: offer.sdp,
+            sdp_type: offer.type,
+            audio: Boolean(sess.audioEnabled && sess.audioAvailable)
+          });
         } catch (_) {
           showToast("WebRTC 初始化失败，已切换 JPEG 模式");
           switchToJpeg("JPEG 兼容模式");
@@ -2012,7 +2445,7 @@
         sess.isPip = enabled;
         const video = $("webrtc-video");
         const img = $("screen-img");
-        const stage = $("stage");
+        const stageWrap = $("stage-zoom-wrap");
         const pipStage = $("pip-stage");
         if (enabled) {
           $("session-overlay").classList.add("hidden");
@@ -2022,8 +2455,8 @@
         } else {
           $("pip-window").classList.add("hidden");
           $("session-overlay").classList.remove("hidden");
-          stage.appendChild(video);
-          stage.appendChild(img);
+          stageWrap.insertBefore(img, $("annotate-canvas"));
+          stageWrap.insertBefore(video, img);
         }
       }
 
@@ -2059,6 +2492,12 @@
         sess.reconnectTimer = null;
         setPipMode(false);
         setViewOnly(false);
+        stopSessionRecording(true);
+        stopGamepadLoop();
+        setTrackpadMode(false);
+        setGamepadOverlay(false);
+        setAnnotateMode(false);
+        resetZoomPan();
         stopStatsLoop();
         closeWebRTC();
         if (sess.ws) {
@@ -2075,12 +2514,15 @@
         sess.pendingUpload = null;
         sess.downloads.clear();
         $("sess-clipsync-btn").classList.remove("active");
+        $("sess-audio-btn").classList.remove("active");
         $("host-info-popover").classList.add("hidden");
         $("session-overlay").classList.add("hidden");
         $("sess-terminal-drawer").classList.add("hidden");
         $("sess-file-drawer").classList.add("hidden");
+        $("sess-tools-drawer").classList.add("hidden");
         $("sess-terminal-btn").classList.remove("active");
         $("sess-files-btn").classList.remove("active");
+        $("sess-tools-btn").classList.remove("active");
         if (!silent) showToast("远程会话已断开");
       }
 
@@ -2105,7 +2547,12 @@
         sess.manualClose = false;
         sess.authed = false;
         sess.device = dev;
+        sess.httpBase = ep.httpBase;
         sess.password = password;
+        sess.preset = settings.preset || "balanced";
+        sess.maxHeight = Number(settings.maxHeight ?? 1080);
+        sess.bitrateKbps = (QUALITY_PRESETS[sess.preset] && QUALITY_PRESETS[sess.preset].bitrateKbps) || 4500;
+        sess.audioEnabled = Boolean(settings.audio);
         sess.openFilesOnReady = openFilesOnReady;
         sess.lastRtt = "--";
         sess.lastRttNum = 0;
@@ -2114,8 +2561,10 @@
 
         $("sess-device-name").textContent = dev.name || dev.addr;
         $("pip-title").textContent = dev.name || dev.addr;
-        $("sess-fps-select").value = String(settings.fps || 20);
+        $("sess-preset-select").value = sess.preset;
+        $("sess-fps-select").value = String(settings.fps || 60);
         $("sess-scale-select").value = String(settings.scale || 0.85);
+        $("sess-audio-btn").classList.toggle("active", sess.audioEnabled);
         $("sess-hud").textContent = isReconnect ? `重连中 (${sess.reconnectAttempts})...` : "连接中...";
         $("stage-status").textContent = isReconnect
           ? `连接中断，正在第 ${sess.reconnectAttempts} 次自动重连 ${ep.host}...`
@@ -2184,9 +2633,11 @@
           ["CPU 核心", String(stats.cpu_count || "--")],
           ["系统负载", Array.isArray(stats.load_avg) ? stats.load_avg.join(" / ") : "N/A"],
           ["存储剩余", stats.disk_total_bytes ? `${formatSize(stats.disk_free_bytes)} / ${formatSize(stats.disk_total_bytes)}` : "--"],
+          ["采集引擎", `${stats.capture_backend || "mss"} · 最高 ${stats.max_fps || 144}Hz`],
           ["传输链路", sess.activeMode === "webrtc" ? sess.rtcPathLabel : "JPEG 智能省流"],
           ["实时延迟", sess.lastRtt],
-          ["WebRTC 支持", stats.webrtc_available ? "已启用" : "未安装 (JPEG 回退)"],
+          ["MAC 地址", stats.mac || "--"],
+          ["WebRTC / 音频", `${stats.webrtc_available ? "WebRTC ✓" : "JPEG"} · ${stats.audio_available ? "音频 ✓" : "无音频库"}`],
           ["双向剪贴板", stats.clipboard_available ? "可用" : "未安装 pyperclip"]
         ];
         rows.forEach(([k, v]) => {
@@ -2218,6 +2669,8 @@
             $("sess-device-name").textContent = `${msg.hostname || sess.device.name} (${msg.platform || ""})`;
             $("pip-title").textContent = msg.hostname || sess.device.name;
             sess.webrtcAvailable = Boolean(msg.webrtc_available);
+            sess.audioAvailable = Boolean(msg.audio_available);
+            sess.httpDownloadSupported = Boolean(msg.http_download_supported);
             sess.terminalEnabled = msg.terminal_enabled !== false;
             sess.clipboardAvailable = Boolean(msg.clipboard_available);
             $("sess-terminal-btn").disabled = !sess.terminalEnabled;
@@ -2233,14 +2686,17 @@
             (msg.monitors || []).forEach((m, idx) => {
               const opt = document.createElement("option");
               opt.value = String(m.index);
-              opt.textContent = `屏幕 ${idx + 1} (${m.width}×${m.height})`;
+              const label = m.label || `屏幕 ${idx + 1}`;
+              opt.textContent = `${label} (${m.width}×${m.height})`;
               if (m.index === msg.active_monitor) opt.selected = true;
               monSel.appendChild(opt);
             });
 
             appendTerminalLine("system", `已连接到 ${msg.hostname || "远端主机"} (${msg.platform || ""}) · cwd: ${msg.cwd || "~"}`);
+            updateTunnelCliPreview();
             sendSessConfig();
             startStatsLoop();
+            startGamepadLoop();
 
             if (sess.webrtcAvailable && settings.transport !== "jpeg") {
               await startWebRTC();
@@ -2317,8 +2773,55 @@
             sendSessWs({ type: "file_list", path: sess.remotePath });
             break;
 
+          case "action_result":
+            showToast(msg.message || (msg.ok ? "操作成功" : "操作失败"));
+            break;
+
+          case "privacy_status":
+            $("tool-autolock-cb").checked = Boolean(msg.auto_lock_on_disconnect);
+            showToast(msg.auto_lock_on_disconnect ? "已开启「断开后自动锁屏」" : "已关闭「断开后自动锁屏」");
+            break;
+
+          case "tunnel_probe_result":
+            $("tunnel-probe-status").textContent = msg.message || "";
+            $("tunnel-probe-status").style.color = msg.ok ? "var(--uu-green)" : "#fb7185";
+            break;
+
+          case "chat_message":
+            appendChatBubble(msg.sender || "远端", msg.text || "", msg.ts);
+            break;
+
+          case "annotation_stroke":
+            drawAnnotationStroke(msg);
+            break;
+
+          case "annotation_clear":
+            clearAnnotateCanvasLocal();
+            break;
+
+          case "file_download_ticket":
+            if (msg.supported && msg.ticket && sess.httpBase) {
+              const a = document.createElement("a");
+              a.href = `${sess.httpBase}/api/file-download?ticket=${encodeURIComponent(msg.ticket)}`;
+              a.download = msg.filename || "download";
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              showToast(`已启动免内存流式下载: ${msg.filename} (${formatSize(msg.size || 0)})`);
+            } else {
+              sendSessWs({ type: "file_download_request", path: msg.path || "" });
+            }
+            break;
+
           case "file_upload_ready":
-            await pumpUploadChunks(sess, sendSessWs, msg.transfer_id, msg.chunk_size || 262144, updateSessProgress);
+            await pumpUploadChunks(
+              sess,
+              sendSessWs,
+              msg.transfer_id,
+              msg.chunk_size || 262144,
+              updateSessProgress,
+              msg.resume_offset || 0
+            );
             break;
 
           case "file_upload_ack":
@@ -2452,7 +2955,13 @@
       function renderSessionFilesFiltered() {
         renderFileListInto("sess-file-list", sess.lastEntries, sess.remotePath, $("sess-file-filter").value, {
           onOpenDir: (p) => sendSessWs({ type: "file_list", path: p }),
-          onDownloadFile: (p) => sendSessWs({ type: "file_download_request", path: p }),
+          onDownloadFile: (p) => {
+            if (sess.httpDownloadSupported) {
+              sendSessWs({ type: "file_download_ticket_request", path: p });
+            } else {
+              sendSessWs({ type: "file_download_request", path: p });
+            }
+          },
           onRename: (p, n) => sendSessWs({ type: "file_rename", path: p, new_name: n }),
           onDelete: (p) => sendSessWs({ type: "file_delete", path: p })
         });
@@ -2484,15 +2993,20 @@
           type: "file_upload_start",
           dir: ctx.remotePath,
           filename: file.name,
-          size: file.size
+          size: file.size,
+          resume: true
         });
       }
 
-      async function pumpUploadChunks(ctx, sendFn, transferId, chunkSize, progressFn) {
+      async function pumpUploadChunks(ctx, sendFn, transferId, chunkSize, progressFn, resumeOffset = 0) {
         const up = ctx.pendingUpload;
         if (!up || !up.file) return;
         const file = up.file;
-        let offset = 0;
+        let offset = Math.max(0, Math.min(file.size, Number(resumeOffset || 0)));
+        if (offset > 0) {
+          showToast(`断点续传 ${file.name}（已从 ${formatSize(offset)} 处继续）`);
+          progressFn(`续传 ${file.name}`, offset, file.size);
+        }
         try {
           while (offset < file.size) {
             if (!ctx.ws || ctx.ws.readyState !== WebSocket.OPEN) return;
@@ -2512,7 +3026,7 @@
           }
           sendFn({ type: "file_upload_finish", transfer_id: transferId });
         } catch (err) {
-          showToast("上传中断: " + (err && err.message ? err.message : "连接异常"));
+          showToast("上传中断（再次上传同文件将自动断点续传）: " + (err && err.message ? err.message : "连接异常"));
         } finally {
           ctx.pendingUpload = null;
         }
@@ -2547,28 +3061,23 @@
       }
 
       function toggleSessionDrawer(which, forceOpen) {
-        const termD = $("sess-terminal-drawer");
-        const fileD = $("sess-file-drawer");
-        const termBtn = $("sess-terminal-btn");
-        const fileBtn = $("sess-files-btn");
-        if (which === "terminal") {
-          const open = forceOpen !== undefined ? forceOpen : termD.classList.contains("hidden");
-          termD.classList.toggle("hidden", !open);
-          termBtn.classList.toggle("active", open);
-          if (open) {
-            fileD.classList.add("hidden");
-            fileBtn.classList.remove("active");
-            $("term-input").focus();
-          }
-        } else {
-          const open = forceOpen !== undefined ? forceOpen : fileD.classList.contains("hidden");
-          fileD.classList.toggle("hidden", !open);
-          fileBtn.classList.toggle("active", open);
-          if (open) {
-            termD.classList.add("hidden");
-            termBtn.classList.remove("active");
-            sendSessWs({ type: "file_list", path: sess.remotePath });
-          }
+        const drawers = {
+          terminal: { el: $("sess-terminal-drawer"), btn: $("sess-terminal-btn") },
+          files: { el: $("sess-file-drawer"), btn: $("sess-files-btn") },
+          tools: { el: $("sess-tools-drawer"), btn: $("sess-tools-btn") }
+        };
+        const target = drawers[which];
+        if (!target) return;
+        const open = forceOpen !== undefined ? forceOpen : target.el.classList.contains("hidden");
+        Object.keys(drawers).forEach((k) => {
+          const isThis = k === which && open;
+          drawers[k].el.classList.toggle("hidden", !isThis);
+          drawers[k].btn.classList.toggle("active", isThis);
+        });
+        if (open) {
+          if (which === "terminal") $("term-input").focus();
+          else if (which === "files") sendSessWs({ type: "file_list", path: sess.remotePath });
+          else if (which === "tools") updateTunnelCliPreview();
         }
       }
 
@@ -2668,7 +3177,7 @@
               break;
 
             case "file_upload_ready":
-              await pumpUploadChunks(hub, sendHubWs, msg.transfer_id, msg.chunk_size || 262144, updateHubProgress);
+              await pumpUploadChunks(hub, sendHubWs, msg.transfer_id, msg.chunk_size || 262144, updateHubProgress, msg.resume_offset || 0);
               break;
 
             case "file_upload_ack":
@@ -2777,8 +3286,19 @@
 
         let lastTapTime = 0;
         let touchDragging = false;
+        let tpLastX = 0;
+        let tpLastY = 0;
+        let tpMoved = false;
         surface.addEventListener("touchstart", (e) => {
-          if (sess.isPip || sess.viewOnly) return;
+          if (sess.isPip || sess.viewOnly || sess.annotateMode) return;
+          if (sess.trackpadMode) {
+            tpMoved = false;
+            if (e.touches.length >= 1) {
+              tpLastX = e.touches[0].clientX;
+              tpLastY = e.touches[0].clientY;
+            }
+            return;
+          }
           if (e.touches.length === 2) {
             const pos = getNormalizedCoords(e.touches[0].clientX, e.touches[0].clientY);
             if (pos) sendSessInput({ type: "mouse_click", button: "right", count: 1, ...pos });
@@ -2800,7 +3320,23 @@
         }, { passive: true });
 
         surface.addEventListener("touchmove", (e) => {
-          if (sess.isPip || sess.viewOnly || !touchDragging || e.touches.length !== 1) return;
+          if (sess.isPip || sess.viewOnly || sess.annotateMode) return;
+          if (sess.trackpadMode) {
+            const t = e.touches[0];
+            if (!t) return;
+            const dx = (t.clientX - tpLastX) * 1.65;
+            const dy = (t.clientY - tpLastY) * 1.65;
+            tpLastX = t.clientX;
+            tpLastY = t.clientY;
+            if (Math.abs(dx) > 1 || Math.abs(dy) > 1) tpMoved = true;
+            if (e.touches.length === 2) {
+              sendSessInput({ type: "mouse_scroll", dx: 0, dy: dy > 0 ? -2 : 2 });
+            } else {
+              sendSessInput({ type: "mouse_move_rel", dx, dy });
+            }
+            return;
+          }
+          if (!touchDragging || e.touches.length !== 1) return;
           const now = performance.now();
           if (now - sess.lastMoveSent < 25) return;
           const pos = getNormalizedCoords(e.touches[0].clientX, e.touches[0].clientY);
@@ -2810,6 +3346,12 @@
         }, { passive: true });
 
         surface.addEventListener("touchend", (e) => {
+          if (sess.trackpadMode) {
+            if (!tpMoved) {
+              sendSessInput({ type: "mouse_click", button: "left", count: 1 });
+            }
+            return;
+          }
           if (!touchDragging) return;
           touchDragging = false;
           const t = e.changedTouches && e.changedTouches[0];
@@ -2858,6 +3400,7 @@
         $("dev-mode-input").value = dev ? dev.mode : "direct";
         $("dev-addr-input").value = dev ? dev.addr : "";
         $("dev-deviceid-input").value = dev ? (dev.deviceId || "") : "";
+        $("dev-mac-input").value = dev ? (dev.mac || "") : "";
         $("dev-pwd-input").value = dev ? (dev.password || "") : "";
         $("dev-deviceid-wrap").classList.toggle("hidden", $("dev-mode-input").value !== "relay");
         $("device-modal").classList.remove("hidden");
@@ -2893,7 +3436,8 @@
         const os = $("dev-os-input").value;
         const mode = $("dev-mode-input").value;
         const addr = $("dev-addr-input").value.trim();
-        const deviceId = $("dev-deviceid-input").value.trim();
+        const deviceId = $("dev-deviceid-input").value.replace(/\s+/g, "").trim();
+        const mac = $("dev-mac-input").value.trim();
         const password = $("dev-pwd-input").value;
 
         if (!name || !addr) { showToast("请填写设备名称和服务端地址"); return; }
@@ -2904,11 +3448,11 @@
         if (editId) {
           const idx = devices.findIndex((x) => x.id === editId);
           if (idx >= 0) {
-            devices[idx] = { id: editId, name, os, mode, addr, deviceId, password };
+            devices[idx] = { id: editId, name, os, mode, addr, deviceId, mac, password };
             targetDev = devices[idx];
           }
         } else {
-          targetDev = { id: "dev-" + Date.now(), name, os, mode, addr, deviceId, password };
+          targetDev = { id: "dev-" + Date.now(), name, os, mode, addr, deviceId, mac, password };
           devices.unshift(targetDev);
         }
         saveDevices();
@@ -3235,21 +3779,37 @@
       // Settings & Backup
       function populateSettingsForm() {
         $("setting-transport").value = settings.transport;
+        $("setting-preset").value = settings.preset || "balanced";
         $("setting-fps").value = String(settings.fps);
+        $("setting-max-height").value = String(settings.maxHeight ?? 1080);
         $("setting-scale").value = String(settings.scale);
         $("setting-quality").value = String(settings.quality);
+        $("setting-audio").checked = Boolean(settings.audio);
         $("setting-adaptive").checked = settings.adaptiveQuality !== false;
         $("setting-reconnect").checked = settings.autoReconnect !== false;
         $("setting-relay-url").value = settings.relayUrl || "";
+        $("setting-relay-token").value = settings.relayToken || "";
       }
+      $("setting-preset").addEventListener("change", () => {
+        const p = QUALITY_PRESETS[$("setting-preset").value];
+        if (!p) return;
+        $("setting-fps").value = String(p.fps);
+        $("setting-max-height").value = String(p.maxHeight);
+        $("setting-scale").value = String(p.scale);
+        $("setting-quality").value = String(p.quality);
+      });
       $("save-settings-btn").addEventListener("click", () => {
         settings.transport = $("setting-transport").value;
+        settings.preset = $("setting-preset").value;
         settings.fps = Number($("setting-fps").value);
+        settings.maxHeight = Number($("setting-max-height").value);
         settings.scale = Number($("setting-scale").value);
         settings.quality = Number($("setting-quality").value);
+        settings.audio = $("setting-audio").checked;
         settings.adaptiveQuality = $("setting-adaptive").checked;
         settings.autoReconnect = $("setting-reconnect").checked;
         settings.relayUrl = $("setting-relay-url").value.trim();
+        settings.relayToken = $("setting-relay-token").value.trim();
         saveSettings();
         showToast("设置已保存");
       });
@@ -3450,6 +4010,498 @@
         sendSessWs({ type: "clipboard_sync", enabled: sess.clipboardSync });
         showToast(sess.clipboardSync ? "已开启双向剪贴板自动同步" : "已关闭剪贴板自动同步");
       });
+
+      // =========================================================================
+      //  v3.0 UU PRO FEATURES (4K144 Presets, WOL, Cloud Sync, Audio, Trackpad,
+      //  Virtual & Physical Gamepad, Recording, Zoom/Pan, Whiteboard, Port Map, Chat)
+      // =========================================================================
+
+      // 1. WOL Wake-on-LAN & Relay Cloud Sync
+      async function wakeDeviceByMac(dev) {
+        if (!dev || !dev.mac) { showToast("该设备未配置 MAC 地址"); return; }
+        // Try local host agent WOL first, then configured Relay WOL
+        try {
+          const r1 = await fetch(`${getLocalHostApiBase()}/api/local-wol`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mac: dev.mac })
+          });
+          if (r1.ok) {
+            const d = await r1.json();
+            showToast(d.message || `已发送 WOL 唤醒包 (${dev.mac})`);
+            return;
+          }
+        } catch (_) {}
+
+        const relayAddr = settings.relayUrl || (dev.mode === "relay" ? dev.addr : "");
+        const ep = parseEndpoint(relayAddr, "relay", "");
+        if (ep) {
+          try {
+            const headers = { "Content-Type": "application/json" };
+            if (settings.relayToken) headers["X-Relay-Token"] = settings.relayToken;
+            const r2 = await fetch(`${ep.httpBase}/api/wol`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ mac: dev.mac })
+            });
+            if (r2.ok) {
+              const d = await r2.json();
+              showToast(d.message || `已通过中继发送 WOL 唤醒包`);
+              return;
+            }
+          } catch (_) {}
+        }
+        showToast("无法发送 WOL：请在本机运行被控端，或先在已在线的同局域网主机「工具箱」中代唤醒");
+      }
+
+      async function syncCloudDevices() {
+        const rawRelay = settings.relayUrl || (originInfo && originInfo.mode === "relay" ? location.origin : "");
+        const ep = parseEndpoint(rawRelay, "relay", "");
+        if (!ep) {
+          showToast("请先在「连接设置」填写你的 VPS 中继地址与云同步口令");
+          switchTab("settings");
+          return;
+        }
+        try {
+          const headers = {};
+          if (settings.relayToken) headers["X-Relay-Token"] = settings.relayToken;
+          const res = await fetch(`${ep.httpBase}/api/devices`, { headers });
+          if (res.status === 401) {
+            showToast("云同步口令（Relay Token）无效，请在「连接设置」检查");
+            return;
+          }
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          const list = Array.isArray(data.devices) ? data.devices : [];
+          let added = 0;
+          let updated = 0;
+          list.forEach((item) => {
+            const existing = devices.find((d) => d.mode === "relay" && d.deviceId === item.device_id);
+            const osName = item.platform === "Darwin" ? "macOS" : (item.platform || "Linux");
+            if (existing) {
+              existing.name = item.hostname || existing.name;
+              existing.os = osName;
+              if (item.mac) existing.mac = item.mac;
+              updated++;
+            } else {
+              devices.unshift({
+                id: "cloud-" + item.device_id,
+                name: item.hostname || item.device_id_formatted || item.device_id,
+                os: osName,
+                mode: "relay",
+                addr: ep.httpBase,
+                deviceId: item.device_id,
+                mac: item.mac || "",
+                password: ""
+              });
+              added++;
+            }
+            const targetId = existing ? existing.id : ("cloud-" + item.device_id);
+            probeStatus.set(targetId, {
+              state: item.online ? "online" : "offline",
+              latency: item.online ? 1 : null,
+              info: item.online ? `云端在线 · 最高 ${item.max_fps || 144}Hz` : "云端离线"
+            });
+          });
+          saveDevices();
+          renderDevices();
+          showToast(`云端同步完成：新增 ${added} 台，更新 ${updated} 台`);
+        } catch (err) {
+          showToast("云端设备同步失败: " + (err && err.message ? err.message : "网络不可达"));
+        }
+      }
+      $("cloud-sync-btn").addEventListener("click", syncCloudDevices);
+
+      // 2. Session Quality Preset (up to 4K 144Hz)
+      $("sess-preset-select").addEventListener("change", async () => {
+        const key = $("sess-preset-select").value;
+        const p = QUALITY_PRESETS[key];
+        if (!p) return;
+        sess.preset = key;
+        sess.maxHeight = p.maxHeight;
+        sess.bitrateKbps = p.bitrateKbps;
+        $("sess-fps-select").value = String(p.fps);
+        $("sess-scale-select").value = String(p.scale);
+        settings.quality = p.quality;
+        sendSessConfig();
+        showToast(`已切换画质档位：${$("sess-preset-select").selectedOptions[0].textContent}`);
+        // Re-negotiate WebRTC SDP so new bitrate cap takes effect cleanly
+        if (sess.activeMode === "webrtc" && sess.webrtcAvailable) {
+          await startWebRTC();
+        }
+      });
+
+      // 3. View Zoom & Pan (for 4K reading on mobile/laptop)
+      function applyZoomTransform() {
+        $("stage-zoom-wrap").style.transform = `translate(${sess.panX}px, ${sess.panY}px) scale(${sess.zoom})`;
+      }
+      function resetZoomPan() {
+        sess.zoom = 1;
+        sess.panX = 0;
+        sess.panY = 0;
+        $("sess-zoom-select").value = "1";
+        applyZoomTransform();
+      }
+      $("sess-zoom-select").addEventListener("change", () => {
+        sess.zoom = Number($("sess-zoom-select").value) || 1;
+        if (sess.zoom <= 1) { sess.panX = 0; sess.panY = 0; }
+        applyZoomTransform();
+      });
+
+      // 4. Audio Sync Toggle
+      $("sess-audio-btn").addEventListener("click", async () => {
+        if (!sess.audioAvailable) {
+          showToast("被控端未安装 sounddevice，请执行 pip install sounddevice 后重启被控端");
+          return;
+        }
+        sess.audioEnabled = !sess.audioEnabled;
+        $("sess-audio-btn").classList.toggle("active", sess.audioEnabled);
+        $("webrtc-audio").muted = !sess.audioEnabled;
+        sendSessConfig();
+        if (sess.activeMode === "webrtc") {
+          await startWebRTC();
+        }
+        showToast(sess.audioEnabled ? "已开启远端音频同步" : "已关闭远端音频");
+      });
+
+      // 5. Trackpad Mode & Virtual Mouse Buttons
+      function setTrackpadMode(enabled) {
+        sess.trackpadMode = enabled;
+        $("sess-trackpad-btn").classList.toggle("active", enabled);
+        $("trackpad-bar").classList.toggle("hidden", !enabled);
+      }
+      $("sess-trackpad-btn").addEventListener("click", () => {
+        setTrackpadMode(!sess.trackpadMode);
+        showToast(sess.trackpadMode ? "已开启触控板模式（滑动移动光标，双指滚动）" : "已切回直接触控模式");
+      });
+      $("tp-left-btn").addEventListener("click", () => sendSessInput({ type: "mouse_click", button: "left", count: 1 }));
+      $("tp-dbl-btn").addEventListener("click", () => sendSessInput({ type: "mouse_click", button: "left", count: 2 }));
+      $("tp-right-btn").addEventListener("click", () => sendSessInput({ type: "mouse_click", button: "right", count: 1 }));
+
+      // 6. Virtual Gamepad Overlay + Physical Gamepad API
+      function setGamepadOverlay(enabled) {
+        sess.gamepadOverlay = enabled;
+        $("sess-gamepad-btn").classList.toggle("active", enabled);
+        $("game-overlay").classList.toggle("hidden", !enabled);
+      }
+      $("sess-gamepad-btn").addEventListener("click", () => {
+        setGamepadOverlay(!sess.gamepadOverlay);
+      });
+      document.querySelectorAll("[data-vkey]").forEach((btn) => {
+        const key = btn.dataset.vkey;
+        const code = btn.dataset.vcode || "";
+        const down = (e) => { e.preventDefault(); btn.classList.add("pressed"); sendSessInput({ type: "key_down", key, code }); };
+        const up = (e) => { e.preventDefault(); btn.classList.remove("pressed"); sendSessInput({ type: "key_up", key, code }); };
+        btn.addEventListener("pointerdown", down);
+        btn.addEventListener("pointerup", up);
+        btn.addEventListener("pointercancel", up);
+      });
+      document.querySelectorAll("[data-vmouse]").forEach((btn) => {
+        const mbtn = btn.dataset.vmouse;
+        btn.addEventListener("pointerdown", (e) => { e.preventDefault(); sendSessInput({ type: "mouse_down", button: mbtn }); });
+        btn.addEventListener("pointerup", (e) => { e.preventDefault(); sendSessInput({ type: "mouse_up", button: mbtn }); });
+      });
+
+      function startGamepadLoop() {
+        stopGamepadLoop();
+        if (!navigator.getGamepads) return;
+        const btnMap = [
+          [0, " ", "Space"],       // A
+          [1, "Escape", "Escape"], // B
+          [2, "e", "KeyE"],        // X
+          [3, "r", "KeyR"],        // Y
+          [12, "ArrowUp", "ArrowUp"],
+          [13, "ArrowDown", "ArrowDown"],
+          [14, "ArrowLeft", "ArrowLeft"],
+          [15, "ArrowRight", "ArrowRight"]
+        ];
+        sess.gamepadTimer = setInterval(() => {
+          if (!sess.authed || sess.viewOnly) return;
+          const pads = navigator.getGamepads();
+          const gp = pads && pads[0];
+          if (!gp) return;
+          // Left stick -> WASD
+          const lx = gp.axes[0] || 0;
+          const ly = gp.axes[1] || 0;
+          const stickKeys = [
+            ["stk_w", "w", "KeyW", ly < -0.45],
+            ["stk_s", "s", "KeyS", ly > 0.45],
+            ["stk_a", "a", "KeyA", lx < -0.45],
+            ["stk_d", "d", "KeyD", lx > 0.45]
+          ];
+          stickKeys.forEach(([id, key, code, pressed]) => {
+            const prev = Boolean(sess.gamepadPrevBtns[id]);
+            if (pressed !== prev) {
+              sess.gamepadPrevBtns[id] = pressed;
+              sendSessInput({ type: pressed ? "key_down" : "key_up", key, code });
+            }
+          });
+          // Right stick -> relative mouse move
+          const rx = gp.axes[2] || 0;
+          const ry = gp.axes[3] || 0;
+          if (Math.abs(rx) > 0.2 || Math.abs(ry) > 0.2) {
+            sendSessInput({ type: "mouse_move_rel", dx: rx * 14, dy: ry * 14 });
+          }
+          // Standard face & D-pad buttons
+          btnMap.forEach(([idx, key, code]) => {
+            const b = gp.buttons[idx];
+            const pressed = Boolean(b && b.pressed);
+            const prev = Boolean(sess.gamepadPrevBtns[idx]);
+            if (pressed !== prev) {
+              sess.gamepadPrevBtns[idx] = pressed;
+              sendSessInput({ type: pressed ? "key_down" : "key_up", key, code });
+            }
+          });
+          // Triggers LT/RT -> Right/Left mouse button
+          [[6, "right"], [7, "left"]].forEach(([idx, mbtn]) => {
+            const b = gp.buttons[idx];
+            const pressed = Boolean(b && b.pressed);
+            const prev = Boolean(sess.gamepadPrevBtns["m" + idx]);
+            if (pressed !== prev) {
+              sess.gamepadPrevBtns["m" + idx] = pressed;
+              sendSessInput({ type: pressed ? "mouse_down" : "mouse_up", button: mbtn });
+            }
+          });
+        }, 32);
+      }
+      function stopGamepadLoop() {
+        if (sess.gamepadTimer) clearInterval(sess.gamepadTimer);
+        sess.gamepadTimer = null;
+        sess.gamepadPrevBtns = {};
+      }
+
+      // 7. One-Click Local Session Recording (.webm)
+      function stopSessionRecording(silent = false) {
+        if (sess.recCanvasTimer) { clearInterval(sess.recCanvasTimer); sess.recCanvasTimer = null; }
+        if (sess.mediaRecorder) {
+          try {
+            if (sess.mediaRecorder.state !== "inactive") sess.mediaRecorder.stop();
+          } catch (_) {}
+          sess.mediaRecorder = null;
+        }
+        $("sess-record-btn").classList.remove("rec-on");
+        $("sess-record-btn").textContent = "录屏";
+        if (!silent) showToast("录屏已停止，正在保存视频...");
+      }
+
+      $("sess-record-btn").addEventListener("click", () => {
+        if (sess.mediaRecorder) {
+          stopSessionRecording(false);
+          return;
+        }
+        if (typeof MediaRecorder === "undefined") {
+          showToast("当前浏览器不支持 MediaRecorder 录屏");
+          return;
+        }
+        let stream = null;
+        if (sess.activeMode === "webrtc" && $("webrtc-video").srcObject) {
+          const tracks = [...$("webrtc-video").srcObject.getVideoTracks()];
+          if ($("webrtc-audio").srcObject) {
+            tracks.push(...$("webrtc-audio").srcObject.getAudioTracks());
+          }
+          stream = new MediaStream(tracks);
+        } else {
+          const img = $("screen-img");
+          if (!img.naturalWidth || !img.naturalHeight) {
+            showToast("当前暂无画面可录制");
+            return;
+          }
+          const recCanvas = document.createElement("canvas");
+          recCanvas.width = img.naturalWidth;
+          recCanvas.height = img.naturalHeight;
+          const ctx = recCanvas.getContext("2d");
+          sess.recCanvasTimer = setInterval(() => {
+            if (img.naturalWidth) ctx.drawImage(img, 0, 0, recCanvas.width, recCanvas.height);
+          }, 33);
+          stream = recCanvas.captureStream(30);
+        }
+
+        try {
+          sess.recordedChunks = [];
+          const rec = new MediaRecorder(stream, { mimeType: "video/webm" });
+          sess.mediaRecorder = rec;
+          rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) sess.recordedChunks.push(ev.data); };
+          rec.onstop = () => {
+            if (sess.recordedChunks.length) {
+              const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+              triggerBlobDownload(sess.recordedChunks, `omnidesk-rec-${ts}.webm`);
+              showToast("远控录屏已保存 (.webm)");
+            }
+            sess.recordedChunks = [];
+          };
+          rec.start(1000);
+          $("sess-record-btn").classList.add("rec-on");
+          $("sess-record-btn").textContent = "停止录屏";
+          showToast("已开始录制远控画面...");
+        } catch (err) {
+          stopSessionRecording(true);
+          showToast("录屏启动失败: " + (err && err.message ? err.message : "编码不支持"));
+        }
+      });
+
+      // 8. Whiteboard Annotation Canvas
+      const annCanvas = $("annotate-canvas");
+      const annCtx = annCanvas.getContext("2d");
+      let annDrawing = false;
+      let annLast = null;
+
+      function syncAnnotateCanvasSize() {
+        const rect = annCanvas.getBoundingClientRect();
+        if (rect.width && rect.height && (annCanvas.width !== Math.round(rect.width) || annCanvas.height !== Math.round(rect.height))) {
+          annCanvas.width = Math.round(rect.width);
+          annCanvas.height = Math.round(rect.height);
+        }
+      }
+      function clearAnnotateCanvasLocal() {
+        syncAnnotateCanvasSize();
+        annCtx.clearRect(0, 0, annCanvas.width, annCanvas.height);
+      }
+      function drawAnnotationStroke(st) {
+        syncAnnotateCanvasSize();
+        annCtx.strokeStyle = st.color || "#f43f5e";
+        annCtx.lineWidth = st.width || 3;
+        annCtx.lineCap = "round";
+        annCtx.beginPath();
+        annCtx.moveTo(st.x1 * annCanvas.width, st.y1 * annCanvas.height);
+        annCtx.lineTo(st.x2 * annCanvas.width, st.y2 * annCanvas.height);
+        annCtx.stroke();
+      }
+      function setAnnotateMode(enabled) {
+        sess.annotateMode = enabled;
+        $("sess-annotate-btn").classList.toggle("active", enabled);
+        $("annotate-toolbar").classList.toggle("hidden", !enabled);
+        annCanvas.classList.toggle("drawing", enabled);
+        if (enabled) syncAnnotateCanvasSize();
+      }
+      $("sess-annotate-btn").addEventListener("click", () => setAnnotateMode(!sess.annotateMode));
+      $("annotate-close-btn").addEventListener("click", () => setAnnotateMode(false));
+      $("annotate-clear-btn").addEventListener("click", () => {
+        clearAnnotateCanvasLocal();
+        sendSessWs({ type: "annotation_clear" });
+      });
+      document.querySelectorAll(".color-dot").forEach((dot) => {
+        dot.addEventListener("click", () => {
+          document.querySelectorAll(".color-dot").forEach((d) => d.classList.remove("active"));
+          dot.classList.add("active");
+          sess.annotateColor = dot.dataset.color;
+        });
+      });
+      function getAnnPoint(ev) {
+        const rect = annCanvas.getBoundingClientRect();
+        return { x: (ev.clientX - rect.left) / rect.width, y: (ev.clientY - rect.top) / rect.height };
+      }
+      annCanvas.addEventListener("pointerdown", (e) => {
+        if (!sess.annotateMode) return;
+        annDrawing = true;
+        annLast = getAnnPoint(e);
+      });
+      annCanvas.addEventListener("pointermove", (e) => {
+        if (!annDrawing || !annLast) return;
+        const cur = getAnnPoint(e);
+        const stroke = {
+          type: "annotation_stroke",
+          x1: annLast.x,
+          y1: annLast.y,
+          x2: cur.x,
+          y2: cur.y,
+          color: sess.annotateColor,
+          width: 3
+        };
+        drawAnnotationStroke(stroke);
+        sendSessWs(stroke);
+        annLast = cur;
+      });
+      annCanvas.addEventListener("pointerup", () => { annDrawing = false; annLast = null; });
+      annCanvas.addEventListener("pointerleave", () => { annDrawing = false; annLast = null; });
+
+      // 9. Multi-Tool Drawer (Privacy & Power / TCP Port Forwarding / Assist Chat)
+      $("sess-tools-btn").addEventListener("click", () => toggleSessionDrawer("tools"));
+      $("close-tools-btn").addEventListener("click", () => toggleSessionDrawer("tools", false));
+      document.querySelectorAll("[data-tooltab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.dataset.tooltab;
+          document.querySelectorAll("[data-tooltab]").forEach((b) => b.classList.toggle("active", b === btn));
+          ["privacy", "tunnel", "chat"].forEach((k) => {
+            $("toolpane-" + k).classList.toggle("hidden", k !== target);
+          });
+        });
+      });
+
+      $("tool-autolock-cb").addEventListener("change", () => {
+        sendSessWs({ type: "privacy_config", auto_lock_on_disconnect: $("tool-autolock-cb").checked });
+      });
+      $("tool-mute-host-btn").addEventListener("click", () => sendSessWs({ type: "host_audio_mute", muted: true }));
+      $("tool-unmute-host-btn").addEventListener("click", () => sendSessWs({ type: "host_audio_mute", muted: false }));
+      document.querySelectorAll(".power-act-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const act = btn.dataset.power;
+          const labels = { lock: "锁屏", sleep: "休眠", reboot: "重启", shutdown: "关机" };
+          if ((act === "reboot" || act === "shutdown") && !window.confirm(`确认要对远端电脑执行「${labels[act]}」操作吗？`)) {
+            return;
+          }
+          sendSessWs({ type: "power_action", action: act });
+        });
+      });
+      $("tool-wol-send-btn").addEventListener("click", () => {
+        const mac = $("tool-wol-mac").value.trim();
+        if (!mac) { showToast("请输入目标电脑 MAC 地址"); return; }
+        sendSessWs({ type: "wol_wake", mac });
+      });
+
+      // TCP Port Forwarding Helper
+      function updateTunnelCliPreview() {
+        const remote = $("tunnel-remote-input").value.trim() || "127.0.0.1:22";
+        const lport = $("tunnel-local-port").value.trim() || "2222";
+        const url = sess.device ? sess.device.addr : "http://<host>:8765";
+        const devArg = sess.device && sess.device.mode === "relay" && sess.device.deviceId
+          ? ` --device-id "${sess.device.deviceId}"`
+          : "";
+        $("tunnel-cli-preview").textContent =
+          `python3 clients/tunnel_cli.py --url "${url}"${devArg} --password "<访问密码>" --local-port ${lport} --remote ${remote}`;
+      }
+      $("tunnel-remote-input").addEventListener("input", updateTunnelCliPreview);
+      $("tunnel-local-port").addEventListener("input", updateTunnelCliPreview);
+      $("tunnel-probe-btn").addEventListener("click", () => {
+        const val = $("tunnel-remote-input").value.trim();
+        const parts = val.split(":");
+        if (parts.length < 2) { showToast("请输入 host:port 格式"); return; }
+        const port = Number(parts.pop());
+        const host = parts.join(":") || "127.0.0.1";
+        $("tunnel-probe-status").textContent = `正在检测远端 ${host}:${port}...`;
+        sendSessWs({ type: "tunnel_probe", host, port });
+      });
+      $("tunnel-copy-cli-btn").addEventListener("click", () => {
+        updateTunnelCliPreview();
+        copyTextWithToast($("tunnel-cli-preview").textContent, "端口映射命令");
+      });
+
+      // Assist Chat
+      function appendChatBubble(sender, text, ts) {
+        const list = $("chat-list");
+        const div = document.createElement("div");
+        div.className = "chat-bubble";
+        const meta = document.createElement("div");
+        meta.style.fontSize = "10px";
+        meta.style.color = "var(--uu-green)";
+        meta.style.marginBottom = "2px";
+        const tStr = ts ? new Date(ts).toLocaleTimeString() : new Date().toLocaleTimeString();
+        meta.textContent = `${sender} · ${tStr}`;
+        const body = document.createElement("div");
+        body.textContent = text;
+        div.appendChild(meta);
+        div.appendChild(body);
+        list.appendChild(div);
+        list.scrollTop = list.scrollHeight;
+      }
+      function sendChatMessage() {
+        const inp = $("chat-input");
+        const text = inp.value.trim();
+        if (!text) return;
+        sendSessWs({ type: "chat_message", sender: "控制端", text });
+        inp.value = "";
+      }
+      $("chat-send-btn").addEventListener("click", sendChatMessage);
+      $("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendChatMessage(); });
 
       if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
         navigator.serviceWorker.register("./sw.js").catch(() => {});

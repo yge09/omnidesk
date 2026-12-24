@@ -1,4 +1,4 @@
-"""Shared protocol constants, security helpers, auto-credentials, IP discovery, and ICE/path utilities."""
+"""Shared protocol constants, 4K/144Hz quality presets, WOL, security helpers, auto-credentials, IP discovery, and ICE/path utilities."""
 
 from __future__ import annotations
 
@@ -18,26 +18,72 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-DEFAULT_FPS = 20
-DEFAULT_QUALITY = 65
+DEFAULT_FPS = 30
+DEFAULT_QUALITY = 68
 DEFAULT_SCALE = 0.85
 
 MIN_FPS = 1
-MAX_FPS = 30
+MAX_FPS = 144
 MIN_QUALITY = 20
 MAX_QUALITY = 95
 MIN_SCALE = 0.25
 MAX_SCALE = 1.0
+MIN_BITRATE_KBPS = 500
+MAX_BITRATE_KBPS = 50000
+
+# Selectable quality presets (matching NetEase UU Remote tiers up to 4K 144Hz)
+QUALITY_PRESETS: Dict[str, Dict[str, Any]] = {
+    "eco": {
+        "label": "省流流畅 (720p · 30Hz)",
+        "fps": 30,
+        "quality": 45,
+        "scale": 0.65,
+        "max_height": 720,
+        "bitrate_kbps": 1500,
+    },
+    "balanced": {
+        "label": "高清均衡 (1080p · 60Hz)",
+        "fps": 60,
+        "quality": 68,
+        "scale": 0.85,
+        "max_height": 1080,
+        "bitrate_kbps": 4500,
+    },
+    "hd_2k": {
+        "label": "2K 超清 (1440p · 60Hz)",
+        "fps": 60,
+        "quality": 82,
+        "scale": 1.0,
+        "max_height": 1440,
+        "bitrate_kbps": 10000,
+    },
+    "ultra_4k60": {
+        "label": "4K 原画 (2160p · 60Hz)",
+        "fps": 60,
+        "quality": 90,
+        "scale": 1.0,
+        "max_height": 2160,
+        "bitrate_kbps": 20000,
+    },
+    "esports_4k144": {
+        "label": "4K 144Hz 超高刷 (2160p · 144Hz)",
+        "fps": 144,
+        "quality": 90,
+        "scale": 1.0,
+        "max_height": 2160,
+        "bitrate_kbps": 40000,
+    },
+}
 
 FILE_CHUNK_SIZE = 256 * 1024  # 256 KiB binary chunk (base64 ~341 KiB per WS JSON frame)
-MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB safety cap
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024  # 10 GiB safety cap (supports resumable large files)
 MAX_TERMINAL_OUTPUT_BYTES = 64 * 1024
 TERMINAL_TIMEOUT_SECONDS = 30.0
-MAX_CLIPBOARD_CHARS = 256 * 1024  # 256K chars safety cap for clipboard sync
+MAX_CLIPBOARD_CHARS = 256 * 1024
+DOWNLOAD_TICKET_TTL_SECONDS = 180.0
 
 DEFAULT_STUN_URL = "stun:stun.l.google.com:19302"
 
-# Human-friendly alphabet without confusing characters (0/O/1/I/l)
 _PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 
@@ -56,12 +102,33 @@ _ALLOWED_LOCAL_ORIGIN_RE = re.compile(
 )
 
 
-def clamp_stream_config(fps: int, quality: int, scale: float) -> tuple[int, int, float]:
-    """Clamp stream parameters to safe operating bounds."""
+def clamp_stream_config(
+    fps: int,
+    quality: int,
+    scale: float,
+    max_height: int = 0,
+    bitrate_kbps: int = 0,
+) -> tuple[int, int, float]:
+    """Clamp stream parameters to safe operating bounds (up to 4K 144Hz)."""
     safe_fps = max(MIN_FPS, min(MAX_FPS, int(fps)))
     safe_quality = max(MIN_QUALITY, min(MAX_QUALITY, int(quality)))
     safe_scale = max(MIN_SCALE, min(MAX_SCALE, float(scale)))
     return safe_fps, safe_quality, round(safe_scale, 2)
+
+
+def clamp_bitrate_kbps(bitrate_kbps: int) -> int:
+    return max(MIN_BITRATE_KBPS, min(MAX_BITRATE_KBPS, int(bitrate_kbps)))
+
+
+def clamp_max_height(max_height: int) -> int:
+    val = int(max_height)
+    if val <= 0:
+        return 0  # 0 = native/unbounded
+    return max(360, min(4320, val))
+
+
+def resolve_quality_preset(preset_name: str) -> Optional[Dict[str, Any]]:
+    return QUALITY_PRESETS.get((preset_name or "").strip().lower())
 
 
 def compute_adaptive_quality(base_quality: int, rtt_ms: float) -> int:
@@ -76,6 +143,32 @@ def compute_adaptive_quality(base_quality: int, rtt_ms: float) -> int:
     if rtt_ms >= 130:
         return max(MIN_QUALITY, min(q, 65))
     return q
+
+
+def normalize_mac_address(mac: str) -> str:
+    """Validate and normalize MAC address to AA:BB:CC:DD:EE:FF."""
+    cleaned = re.sub(r"[^0-9A-Fa-f]", "", str(mac or ""))
+    if len(cleaned) != 12:
+        raise ValueError(f"无效的 MAC 地址: {mac}")
+    pairs = [cleaned[i : i + 2].upper() for i in range(0, 12, 2)]
+    return ":".join(pairs)
+
+
+def build_wol_magic_packet(mac: str) -> bytes:
+    """Construct a standard 102-byte Wake-on-LAN Magic Packet."""
+    norm = normalize_mac_address(mac)
+    mac_bytes = bytes.fromhex(norm.replace(":", ""))
+    return b"\xff" * 6 + mac_bytes * 16
+
+
+def send_wol_magic_packet(mac: str, broadcast: str = "255.255.255.255", port: int = 9) -> str:
+    """Broadcast a Wake-on-LAN magic packet on the local network."""
+    norm = normalize_mac_address(mac)
+    packet = build_wol_magic_packet(norm)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.sendto(packet, (broadcast or "255.255.255.255", int(port)))
+    return norm
 
 
 def generate_device_id() -> str:
@@ -170,7 +263,6 @@ def load_or_create_host_credentials(
 
 
 def _collect_ipv4_candidates() -> List[str]:
-    """Collect local IPv4 addresses using stdlib socket + OS interface query fallback."""
     ips: List[str] = []
 
     def _add(ip_str: str) -> None:
@@ -183,7 +275,6 @@ def _collect_ipv4_candidates() -> List[str]:
         except ValueError:
             pass
 
-    # 1. Primary outbound interface IP (no packets actually sent on UDP connect)
     for target in (("100.100.100.100", 80), ("8.8.8.8", 80), ("192.168.1.1", 80)):
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -193,14 +284,12 @@ def _collect_ipv4_candidates() -> List[str]:
         except OSError:
             pass
 
-    # 2. Hostname resolution
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             _add(info[4][0])
     except OSError:
         pass
 
-    # 3. Interface listing via standard OS command (catches secondary LAN & Tailscale 100.x IPs)
     sys_name = platform.system()
     cmd: Optional[List[str]] = None
     if sys_name == "Darwin":
@@ -222,6 +311,20 @@ def _collect_ipv4_candidates() -> List[str]:
             pass
 
     return ips
+
+
+def detect_primary_mac() -> str:
+    """Best-effort detection of host MAC address for WOL convenience."""
+    try:
+        import uuid as _uuid
+
+        node = _uuid.getnode()
+        if (node >> 40) % 2 == 0:  # Real IEEE 802 MAC (not random multicast)
+            hex_str = f"{node:012X}"
+            return ":".join(hex_str[i : i + 2] for i in range(0, 12, 2))
+    except Exception:
+        pass
+    return ""
 
 
 def discover_host_addresses(port: int) -> Dict[str, Any]:
@@ -254,6 +357,7 @@ def discover_host_addresses(port: int) -> Dict[str, Any]:
         "primary_url": primary_url,
         "lan_ips": lan_ips,
         "tailscale_ips": tailscale_ips,
+        "mac": detect_primary_mac(),
         "urls": urls,
     }
 
@@ -287,7 +391,6 @@ def build_connect_code(
 
 
 def is_direct_loopback_request(remote: str | None, headers: Mapping[str, str] | None = None) -> bool:
-    """Return True ONLY for genuine local loopback requests (rejects LAN and reverse-proxied requests)."""
     peer = (remote or "").strip()
     if peer not in ("127.0.0.1", "::1", "localhost"):
         return False
@@ -299,26 +402,22 @@ def is_direct_loopback_request(remote: str | None, headers: Mapping[str, str] | 
 
 
 def is_allowed_local_origin(origin: str | None) -> bool:
-    """Return True if HTTP Origin is absent (same-origin) or a trusted localhost/Tauri desktop shell."""
     if not origin:
         return True
     return bool(_ALLOWED_LOCAL_ORIGIN_RE.match(origin.strip()))
 
 
 def hash_password(password: str, salt: str = "omnidesk-v2") -> str:
-    """Derive a SHA-256 hex digest for password comparison."""
     return hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
 
 
 def verify_password(provided: str, expected: str) -> bool:
-    """Constant-time password verification."""
     if not expected:
         return False
     return hmac.compare_digest(hash_password(provided), hash_password(expected))
 
 
 def verify_relay_token(provided: str, expected: str) -> bool:
-    """Constant-time relay registration token verification."""
     if not expected:
         return True
     if not provided:
@@ -330,7 +429,6 @@ def verify_relay_token(provided: str, expected: str) -> bool:
 
 
 def _is_trusted_proxy_ip(addr: str) -> bool:
-    """Return True if remote peer IP is loopback or RFC1918/ULA private network (e.g. Nginx/Docker)."""
     if not addr:
         return False
     if addr == "localhost":
@@ -347,7 +445,6 @@ def extract_client_ip(
     headers: Mapping[str, str] | None = None,
     trust_proxy: bool = True,
 ) -> str:
-    """Extract the real client IP, honoring proxy headers only from trusted local/private peers."""
     peer = (remote or "").strip()
     if trust_proxy and headers and _is_trusted_proxy_ip(peer):
         lowered = {k.lower(): v for k, v in headers.items()}
@@ -363,7 +460,6 @@ def extract_client_ip(
 
 
 def resolve_safe_path(root: Path, rel_path: str = "") -> Path:
-    """Resolve rel_path strictly inside root, blocking path traversal."""
     root_resolved = root.resolve()
     cleaned = (rel_path or "").strip().replace("\\", "/").lstrip("/")
     candidate = (root_resolved / cleaned).resolve()
@@ -378,7 +474,6 @@ def parse_ice_servers(
     stun_urls: list[str] | None = None,
     turn_specs: list[str] | None = None,
 ) -> List[Dict[str, Any]]:
-    """Parse STUN URLs and TURN specs ('turn:host:port|user|pass') into WebRTC ICE dicts."""
     servers: List[Dict[str, Any]] = []
     for url in (stun_urls or [DEFAULT_STUN_URL]):
         url = url.strip()
