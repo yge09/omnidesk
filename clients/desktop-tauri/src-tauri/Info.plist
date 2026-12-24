@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <true/>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>OmniDesk 需要屏幕录制权限以将本机桌面画面实时传输给授权的远程控制端。</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>OmniDesk 需要访问本地网络以发现并连接局域网内的远程桌面设备。</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>OmniDesk 需要控制权限以执行远程锁屏、静音与电源管理操作。</string>
+</dict>
+</plist>

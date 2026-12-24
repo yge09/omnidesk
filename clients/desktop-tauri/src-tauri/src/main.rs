@@ -290,9 +290,26 @@ fn spawn_host_locked(app: &AppHandle, rt: &mut HostRuntime, force_restart: bool)
     }
 
     cmd.arg("--port").arg(rt.settings.port.to_string());
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    cmd.stdin(Stdio::null());
+
+    // Log bundled host output to ~/.omnidesk/host_agent.log for easy troubleshooting
+    let log_path = config_file_path(app)
+        .parent()
+        .map(|p| p.join("host_agent.log"))
+        .unwrap_or_else(|| PathBuf::from("host_agent.log"));
+    if let Some(parent) = log_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(log_file) = fs::File::create(&log_path) {
+        if let Ok(log_err) = log_file.try_clone() {
+            cmd.stdout(Stdio::from(log_file))
+                .stderr(Stdio::from(log_err));
+        } else {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+    } else {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    }
 
     #[cfg(target_os = "windows")]
     {

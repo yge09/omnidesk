@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ctypes
 import hashlib
 import io
 import json
@@ -110,6 +111,38 @@ try:
     import pyperclip
 except ImportError:
     pyperclip = None  # type: ignore
+
+
+def check_macos_screen_permission() -> bool:
+    """Return True if screen capture access is granted (always True on non-macOS)."""
+    if platform.system() != "Darwin":
+        return True
+    try:
+        cg = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        fn = getattr(cg, "CGPreflightScreenCaptureAccess", None)
+        if fn is None:
+            return True
+        fn.restype = ctypes.c_bool
+        return bool(fn())
+    except Exception:
+        return True
+
+
+def request_macos_screen_permission() -> bool:
+    """Trigger native macOS Screen Recording permission prompt/registration once if needed."""
+    if platform.system() != "Darwin":
+        return True
+    if check_macos_screen_permission():
+        return True
+    try:
+        cg = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        fn = getattr(cg, "CGRequestScreenCaptureAccess", None)
+        if fn is None:
+            return False
+        fn.restype = ctypes.c_bool
+        return bool(fn())
+    except Exception:
+        return False
 
 
 def execute_power_action(action: str) -> Tuple[bool, str]:
@@ -294,6 +327,7 @@ class HostRuntimeConfig:
             "webrtc_available": WEBRTC_AVAILABLE,
             "audio_available": AUDIO_CAPTURE_AVAILABLE,
             "clipboard_available": pyperclip is not None,
+            "screen_permission": check_macos_screen_permission(),
         }
 
     def print_startup_banner(self) -> None:
@@ -423,11 +457,42 @@ class ScreenCapturer:
         img.save(buf, format="JPEG", quality=quality, subsampling=subsampling, optimize=False)
         return buf.getvalue()
 
+    def _grab_macos_screencapture_pil(self, scale: float, max_height: int = 0) -> Image.Image:
+        """Fallback capture on macOS 14/15 via native ScreenCaptureKit-backed screencapture CLI."""
+        if platform.system() != "Darwin" or not shutil.which("screencapture"):
+            raise RuntimeError("macOS screencapture unavailable")
+        cmd = ["screencapture", "-x", "-t", "jpg", "-"]
+        if self.monitor_index >= 1:
+            cmd = ["screencapture", "-x", "-D", str(self.monitor_index), "-t", "jpg", "-"]
+        res = subprocess.run(cmd, capture_output=True, timeout=4)
+        if res.returncode != 0 or not res.stdout:
+            # Retry without display index
+            res = subprocess.run(["screencapture", "-x", "-t", "jpg", "-"], capture_output=True, timeout=4)
+        if res.returncode != 0 or not res.stdout:
+            raise RuntimeError(
+                "Mac 屏幕采集失败：请在「系统设置 → 隐私与安全性 → 屏幕录制」重新勾选 OmniDesk 后重启，并确认 Mac 未熄屏或已接入虚拟显示器"
+            )
+        img = Image.open(io.BytesIO(res.stdout)).convert("RGB")
+        return self._resize_pil(img, scale, max_height=max_height)
+
+    def _grab_pil_with_fallback(self, scale: float, max_height: int = 0) -> Image.Image:
+        try:
+            sct = self._get_sct()
+            mon = self.current_monitor()
+            shot = sct.grab(mon)
+            if shot.size[0] <= 1 or shot.size[1] <= 1:
+                raise RuntimeError("Empty display capture frame")
+            return self._shot_to_pil(shot, scale, max_height=max_height)
+        except Exception as exc:
+            # Reset thread-local mss handle in case display topology changed (sleep/wake/monitor plug)
+            self._tls.sct = None
+            if platform.system() == "Darwin":
+                logger.debug("mss capture failed on macOS (%s); falling back to native screencapture", exc)
+                return self._grab_macos_screencapture_pil(scale, max_height=max_height)
+            raise
+
     def grab_jpeg(self, scale: float, quality: int, max_height: int = 0) -> bytes:
-        sct = self._get_sct()
-        mon = self.current_monitor()
-        shot = sct.grab(mon)
-        img = self._shot_to_pil(shot, scale, max_height=max_height)
+        img = self._grab_pil_with_fallback(scale, max_height=max_height)
         return self._encode_jpeg(img, quality)
 
     def grab_jpeg_if_changed(
@@ -438,14 +503,28 @@ class ScreenCapturer:
         force: bool = False,
         max_height: int = 0,
     ) -> Tuple[Optional[bytes], bytes]:
-        sct = self._get_sct()
-        mon = self.current_monitor()
-        shot = sct.grab(mon)
-        digest = self._fast_shot_digest(shot, scale, quality, max_height=max_height)
-        if not force and last_digest is not None and digest == last_digest:
-            return None, digest
-        img = self._shot_to_pil(shot, scale, max_height=max_height)
-        return self._encode_jpeg(img, quality), digest
+        try:
+            sct = self._get_sct()
+            mon = self.current_monitor()
+            shot = sct.grab(mon)
+            if shot.size[0] <= 1 or shot.size[1] <= 1:
+                raise RuntimeError("Empty display capture frame")
+            digest = self._fast_shot_digest(shot, scale, quality, max_height=max_height)
+            if not force and last_digest is not None and digest == last_digest:
+                return None, digest
+            img = self._shot_to_pil(shot, scale, max_height=max_height)
+            return self._encode_jpeg(img, quality), digest
+        except Exception as exc:
+            self._tls.sct = None
+            if platform.system() == "Darwin":
+                logger.debug("mss capture failed on macOS (%s); falling back to native screencapture", exc)
+                img = self._grab_macos_screencapture_pil(scale, max_height=max_height)
+                raw = self._encode_jpeg(img, quality)
+                digest = hashlib.blake2b(raw[:4096], digest_size=16).digest()
+                if not force and last_digest is not None and digest == last_digest:
+                    return None, digest
+                return raw, digest
+            raise
 
     def grab_rgb_array(self, scale: float, max_height: int = 0) -> Any:
         if np is None:
@@ -465,10 +544,7 @@ class ScreenCapturer:
             except Exception:
                 pass
 
-        sct = self._get_sct()
-        mon = self.current_monitor()
-        shot = sct.grab(mon)
-        img = self._shot_to_pil(shot, scale, max_height=max_height)
+        img = self._grab_pil_with_fallback(scale, max_height=max_height)
         return np.asarray(img, dtype=np.uint8)
 
 
@@ -1402,6 +1478,7 @@ def create_direct_app(
             loop = asyncio.get_running_loop()
             last_digest: Optional[bytes] = None
             last_sent_ts = 0.0
+            last_err_ts = 0.0
             while state.jpeg_streaming and not ws.closed:
                 t0 = time.monotonic()
                 force = state.force_keyframe or (t0 - last_sent_ts >= KEYFRAME_INTERVAL_SECONDS)
@@ -1421,8 +1498,18 @@ def create_direct_app(
                         last_sent_ts = time.monotonic()
                 except asyncio.CancelledError:
                     break
-                except Exception:
-                    break
+                except Exception as exc:
+                    if ws.closed:
+                        break
+                    logger.warning("Screen capture error (direct): %s", exc)
+                    if t0 - last_err_ts >= 4.0:
+                        last_err_ts = t0
+                        try:
+                            await send_json({"type": "capture_error", "message": str(exc)})
+                        except Exception:
+                            break
+                    await asyncio.sleep(1.0)
+                    continue
                 elapsed = time.monotonic() - t0
                 await asyncio.sleep(max(0.002, (1.0 / state.fps) - elapsed))
 
@@ -1630,6 +1717,7 @@ async def run_relay_agent(
                             loop = asyncio.get_running_loop()
                             last_digest: Optional[bytes] = None
                             last_sent_ts = 0.0
+                            last_err_ts = 0.0
                             while not ws.closed:
                                 st = active_jpeg_state()
                                 if st is None:
@@ -1655,8 +1743,18 @@ async def run_relay_agent(
                                         last_sent_ts = time.monotonic()
                                 except asyncio.CancelledError:
                                     break
-                                except Exception:
-                                    break
+                                except Exception as exc:
+                                    if ws.closed:
+                                        break
+                                    logger.warning("Screen capture error (relay): %s", exc)
+                                    if t0 - last_err_ts >= 4.0:
+                                        last_err_ts = t0
+                                        try:
+                                            await broadcast_to_all({"type": "capture_error", "message": str(exc)})
+                                        except Exception:
+                                            break
+                                    await asyncio.sleep(1.0)
+                                    continue
                                 elapsed = time.monotonic() - t0
                                 await asyncio.sleep(max(0.002, (1.0 / st.fps) - elapsed))
 
@@ -1879,6 +1977,11 @@ def main() -> None:
     )
 
     ice_servers = parse_ice_servers(args.stun, args.turn)
+    if platform.system() == "Darwin" and not check_macos_screen_permission():
+        logger.warning(
+            "macOS Screen Recording permission not granted yet; requesting system access..."
+        )
+        request_macos_screen_permission()
     capturer = ScreenCapturer()
     controller = InputController(capturer)
     webrtc_mgr = WebRTCSessionManager(capturer, controller, ice_servers)

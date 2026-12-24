@@ -1302,6 +1302,9 @@
 
             <!-- Shown when local host_agent.py is running -->
             <div id="local-host-live" class="hidden">
+              <div id="local-host-perm-warn" class="hidden" style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 10px; padding: 9px 11px; margin-bottom: 10px; font-size: 11.5px; color: #d97706;">
+                ⚠️ 检测到 macOS 尚未授予「屏幕录制」权限（远控本机可能黑屏）。请打开 <strong>系统设置 → 隐私与安全性 → 屏幕录制</strong>，删除旧项后重新添加 <strong>OmniDesk</strong> 并按 <span class="mono">Cmd + Q</span> 重启。
+              </div>
               <div class="uu-id-box">
                 <div class="uu-id-label">本机设备 ID（自动持久化）</div>
                 <div class="uu-id-row">
@@ -2614,6 +2617,8 @@
       function closeWebRTC() {
         clearTimeout(sess.rtcFallbackTimer);
         sess.rtcFallbackTimer = null;
+        clearTimeout(sess.rtcFrameTimer);
+        sess.rtcFrameTimer = null;
         sess.rtcStatsPrevBytes = 0;
         sess.rtcStatsPrevTs = 0;
         sess.rtcBitrateKbps = 0;
@@ -2683,6 +2688,17 @@
             pc.addTransceiver("audio", { direction: "recvonly" });
           }
 
+          const armFirstFrameWatchdog = () => {
+            if (sess.rtcFrameTimer) return;
+            sess.rtcFrameTimer = setTimeout(() => {
+              const v = $("webrtc-video");
+              if (sess.pc === pc && sess.activeMode === "webrtc" && (!v || v.videoWidth === 0)) {
+                showToast("WebRTC 暂无画面输出，已自动切换至 JPEG 兼容模式");
+                switchToJpeg("JPEG 自动回退");
+              }
+            }, 5000);
+          };
+
           pc.ontrack = (ev) => {
             if (ev.track.kind === "audio") {
               const audio = $("webrtc-audio");
@@ -2692,9 +2708,20 @@
               return;
             }
             const video = $("webrtc-video");
+            const onFrameReady = () => {
+              if (video.videoWidth > 0) {
+                clearTimeout(sess.rtcFrameTimer);
+                sess.rtcFrameTimer = null;
+                $("stage-status").classList.add("hidden");
+              }
+            };
+            video.onloadeddata = onFrameReady;
+            video.onplaying = onFrameReady;
+            video.onresize = onFrameReady;
             video.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
             video.play().catch(() => {});
-            $("stage-status").classList.add("hidden");
+            $("stage-status").textContent = "视频通道已建立，正在等待远端首帧画面...";
+            armFirstFrameWatchdog();
           };
 
           pc.onicecandidate = (ev) => {
@@ -2716,6 +2743,7 @@
             if (st === "connected") {
               clearTimeout(sess.rtcFallbackTimer);
               $("sess-hud").textContent = `WebRTC · ${sess.lastRtt}`;
+              armFirstFrameWatchdog();
             } else if (st === "failed" || st === "disconnected") {
               showToast("WebRTC 连接受限，已自动回退 JPEG 模式");
               switchToJpeg("JPEG 自动回退");
@@ -2987,6 +3015,13 @@
 
       async function handleSessJson(msg) {
         switch (msg.type) {
+          case "capture_error": {
+            const errText = msg.message || "远端画面采集失败，请检查屏幕录制权限或显示器是否已休眠";
+            $("stage-status").textContent = "⚠️ " + errText;
+            $("stage-status").classList.remove("hidden");
+            showToast(errText, 4500);
+            break;
+          }
           case "auth_result": {
             if (!msg.ok) {
               showToast(msg.message || "认证失败");
@@ -3914,6 +3949,11 @@
         liveEl.classList.remove("hidden");
         offEl.classList.add("hidden");
         toggleBtn.classList.remove("hidden");
+
+        const permWarn = $("local-host-perm-warn");
+        if (permWarn) {
+          permWarn.classList.toggle("hidden", localHostInfo.screen_permission !== false);
+        }
 
         const accepting = localHostInfo.accepting_connections !== false;
         badge.className = accepting ? "pill pill-ok" : "pill pill-warn";

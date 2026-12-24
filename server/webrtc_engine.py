@@ -147,6 +147,8 @@ class ScreenVideoStreamTrack(VideoStreamTrack):  # type: ignore[misc]
                 logger.debug("Transient capture error (%s); reusing last frame", exc)
                 rgb_array = self._last_rgb
             else:
+                logger.warning("Initial WebRTC capture error (%s); retrying...", exc)
+                await asyncio.sleep(0.5)
                 raise
 
         frame = VideoFrame.from_ndarray(rgb_array, format="rgb24")
