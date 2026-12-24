@@ -23,3 +23,6 @@ Thumbs.db
 *.part
 *.log
 .env
+build/
+clients/desktop-tauri/src-tauri/binaries/omnidesk-host
+clients/desktop-tauri/src-tauri/binaries/omnidesk-host.exe

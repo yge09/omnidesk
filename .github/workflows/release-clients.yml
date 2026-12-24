@@ -63,6 +63,19 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Setup Python (for bundled Host Agent)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Bundled Host Agent Binary (Zero-CLI Auto Device ID)
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          python -m pip install -r server/requirements-host.txt || python -m pip install -r server/requirements-host-lite.txt
+          python scripts/build_host_binary.py
+          ls -lh clients/desktop-tauri/src-tauri/binaries/
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -225,14 +238,14 @@ jobs:
           name: OmniDesk ${{ steps.meta.outputs.tag }}
           generate_release_notes: true
           body: |
-            ## OmniDesk 全平台客户端下载
+            ## OmniDesk 全平台客户端下载（主控 + 被控一体 · 免命令行自动生成设备 ID）
 
             | 平台 | 文件 | 说明 |
             | --- | --- | --- |
-            | **Windows (x64)** | `OmniDesk-windows-x64-setup.exe` / `.msi` | Tauri 2.0 原生桌面安装包 |
-            | **macOS (Apple Silicon + Intel)** | `OmniDesk-macos-universal.dmg` | 通用二进制 `.dmg`（首次打开如遇未签名提示，右键 → 打开） |
-            | **Linux (x64)** | `OmniDesk-linux-x64.AppImage` / `.deb` | 便携 AppImage 或 Debian/Ubuntu 安装包 |
+            | **Windows (x64)** | `OmniDesk-windows-x64-setup.exe` / `.msi` | 主控+被控一体安装包（打开即自动生成 9 位设备 ID 与验证码，支持界面一键接入中继） |
+            | **macOS (Apple Silicon / Universal)** | `OmniDesk-macos-universal.dmg` | 主控+被控一体 `.dmg`（首次打开如遇未签名提示，右键 → 打开） |
+            | **Linux (x64)** | `OmniDesk-linux-x64.AppImage` / `.deb` | 主控+被控一体 AppImage / Debian 安装包 |
             | **Android** | `OmniDesk-android.apk` | Capacitor 原生客户端（支持局域网直连与公网中继） |
 
-            校验和见 `SHA256SUMS.txt`。被控端与中继服务端部署说明请查看仓库根目录 `README.md` 与 `docs/部署与使用手册.md`。
+            校验和见 `SHA256SUMS.txt`。中继服务端部署说明请查看仓库根目录 `README.md` 与 `docs/部署与使用手册.md`。
           files: dist/*

@@ -932,8 +932,8 @@
         <div class="brand">
           <div class="brand-logo uu-gradient">OD</div>
           <div>
-            <div class="brand-title">OmniDesk v3.0</div>
-            <div class="brand-sub">4K 144Hz · 全功能 UU 远控</div>
+            <div class="brand-title">OmniDesk v3.1</div>
+            <div class="brand-sub">主控被控一体 · 4K 144Hz</div>
           </div>
         </div>
         <nav class="nav-list">
@@ -1056,7 +1056,10 @@
                 </div>
               </div>
 
-              <div style="font-size: 11px; color: var(--text-dim); margin-top: 8px;">本机自动识别的可连接地址</div>
+              <div style="font-size: 11px; color: var(--text-dim); margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+                <span>本机自动识别的可连接地址</span>
+                <span id="local-host-relay-status" class="pill pill-ok hidden" style="font-size: 10px; padding: 2px 7px;"></span>
+              </div>
               <div id="local-host-urls" class="uu-url-list"></div>
 
               <div style="display: flex; gap: 8px; margin-top: 12px;">
@@ -1065,7 +1068,45 @@
               </div>
             </div>
 
-            <!-- Shown when local host_agent.py is not running -->
+            <!-- Shown while Tauri desktop app is auto-starting bundled host -->
+            <div id="local-host-booting" class="hidden" style="background: rgba(0, 216, 166, 0.08); border: 1px solid rgba(0, 216, 166, 0.3); border-radius: 10px; padding: 12px; margin-bottom: 10px;">
+              <div style="font-size: 13px; font-weight: 600; color: var(--uu-green);">⚡ 正在自动启动内置被控端并生成本机设备 ID...</div>
+              <div id="local-host-booting-msg" style="font-size: 11px; color: var(--text-dim); margin-top: 4px;">首次解压可能需要 2~5 秒，无需输入任何命令，请稍候。</div>
+            </div>
+
+            <!-- Shown when running inside Tauri Desktop App: Zero-CLI built-in host controls -->
+            <div id="tauri-host-panel" class="hidden" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);">
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+                <span style="font-size: 12px; font-weight: 600; color: #cbd5e1;">内置被控端设置（免命令行）</span>
+                <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-dim); cursor: pointer;">
+                  <input id="host-autostart-cb" type="checkbox" checked /> 启动软件自动开启
+                </label>
+              </div>
+              <div class="field" style="margin-bottom: 8px;">
+                <label>被控端网络模式</label>
+                <select id="host-mode-select" class="select" style="font-size: 12px; padding: 7px 10px;">
+                  <option value="direct">局域网 / Tailscale 直连（默认免配置）</option>
+                  <option value="relay">接入公网中继服务器（阿里云 VPS 跨网控制）</option>
+                </select>
+              </div>
+              <div id="host-relay-fields" class="hidden">
+                <div class="field" style="margin-bottom: 8px;">
+                  <label>中继服务器地址（如 http://你的阿里云IP:8765）</label>
+                  <input id="host-relay-url" class="input mono" type="text" placeholder="http://你的阿里云IP:8765" style="font-size: 12px; padding: 7px 10px;" />
+                </div>
+                <div class="field" style="margin-bottom: 8px;">
+                  <label>中继密钥（OMNIDESK_RELAY_TOKEN）</label>
+                  <input id="host-relay-token" class="input mono" type="password" placeholder="填写服务端生成的 OMNIDESK_RELAY_TOKEN" style="font-size: 12px; padding: 7px 10px;" />
+                </div>
+              </div>
+              <div id="tauri-host-err" class="hidden" style="font-size: 11px; color: var(--danger); margin-bottom: 8px;"></div>
+              <div style="display: flex; gap: 8px;">
+                <button id="host-apply-btn" class="btn btn-secondary" style="flex: 1; padding: 8px; font-size: 12px;">应用并重启本机服务</button>
+                <button id="host-stop-btn" class="btn btn-ghost" style="padding: 8px 12px; font-size: 12px; color: var(--danger);">停止服务</button>
+              </div>
+            </div>
+
+            <!-- Shown when local host_agent.py is not running (Web browser / fallback) -->
             <div id="local-host-offline">
               <p style="font-size: 12px; color: var(--text-dim); margin: 0 0 10px;">
                 未检测到本机运行的被控端（仅控制别人时无需启动）。如需让别人远程控制当前电脑，只需无参数运行一行命令，即会自动生成本机设备 ID、访问验证码与连接地址：
@@ -3496,6 +3537,22 @@
       // =========================================================================
       let localHostInfo = null;
       let localPwdVisible = true;
+      let tauriHostStatus = null;
+      let tauriBootPolling = false;
+      let localHostPollTimer = null;
+
+      function hasTauriHostBridge() {
+        return Boolean(
+          window.__TAURI__ &&
+          window.__TAURI__.core &&
+          typeof window.__TAURI__.core.invoke === "function"
+        );
+      }
+
+      async function invokeTauri(cmd, args) {
+        if (!hasTauriHostBridge()) return null;
+        return await window.__TAURI__.core.invoke(cmd, args || {});
+      }
 
       function getLocalHostApiBase() {
         const port = Number($("local-host-port-input").value) || 8765;
@@ -3523,30 +3580,82 @@
       function renderLocalHostCard() {
         const liveEl = $("local-host-live");
         const offEl = $("local-host-offline");
+        const bootEl = $("local-host-booting");
+        const tauriPanel = $("tauri-host-panel");
+        const tauriErr = $("tauri-host-err");
+        const relayStatusPill = $("local-host-relay-status");
         const badge = $("local-host-badge");
         const toggleBtn = $("toggle-local-accept-btn");
+        const inTauri = hasTauriHostBridge();
+
+        if (tauriPanel) tauriPanel.classList.toggle("hidden", !inTauri);
+        if (tauriErr) {
+          const errMsg = (tauriHostStatus && tauriHostStatus.last_error) ? tauriHostStatus.last_error : "";
+          tauriErr.textContent = errMsg;
+          tauriErr.classList.toggle("hidden", !errMsg);
+        }
 
         if (!localHostInfo) {
           liveEl.classList.add("hidden");
-          offEl.classList.remove("hidden");
           toggleBtn.classList.add("hidden");
+          if (relayStatusPill) relayStatusPill.classList.add("hidden");
+
+          if (inTauri && tauriBootPolling) {
+            bootEl.classList.remove("hidden");
+            offEl.classList.add("hidden");
+            badge.className = "pill pill-warn";
+            badge.textContent = "正在启动本机服务...";
+            return;
+          }
+
+          bootEl.classList.add("hidden");
+          // In Tauri desktop mode with bundled binary, keep the clean GUI controls instead of CLI box
+          const hideCli = inTauri && tauriHostStatus && tauriHostStatus.binary_found;
+          offEl.classList.toggle("hidden", Boolean(hideCli));
           badge.className = "pill pill-off";
-          badge.textContent = "未检测到本机服务";
+          badge.textContent = inTauri ? "本机服务已停止" : "未检测到本机服务";
+          if (!originInfo) {
+            $("sidebar-status-desc").textContent = inTauri ? "桌面一体客户端 · 被控端未运行" : "独立客户端模式";
+          }
           return;
         }
 
+        bootEl.classList.add("hidden");
         liveEl.classList.remove("hidden");
         offEl.classList.add("hidden");
         toggleBtn.classList.remove("hidden");
 
         const accepting = localHostInfo.accepting_connections !== false;
         badge.className = accepting ? "pill pill-ok" : "pill pill-warn";
-        badge.textContent = accepting ? "运行中 · 允许被控" : "已暂停被控";
+        badge.textContent = accepting
+          ? (localHostInfo.mode === "relay" ? "中继模式 · 允许被控" : "运行中 · 允许被控")
+          : "已暂停被控";
         toggleBtn.textContent = accepting ? "暂停被控" : "恢复被控";
 
-        $("local-device-id").textContent = localHostInfo.device_id_formatted || localHostInfo.device_id || "---";
+        if (relayStatusPill) {
+          if (localHostInfo.mode === "relay") {
+            relayStatusPill.classList.remove("hidden");
+            if (localHostInfo.relay_connected) {
+              relayStatusPill.className = "pill pill-ok";
+              relayStatusPill.textContent = "已接入公网中继";
+              relayStatusPill.title = localHostInfo.relay_http_base || "";
+            } else {
+              relayStatusPill.className = "pill pill-warn";
+              relayStatusPill.textContent = "正在连接中继...";
+              relayStatusPill.title = localHostInfo.relay_error || "等待连接中继服务器";
+            }
+          } else {
+            relayStatusPill.classList.add("hidden");
+          }
+        }
+
+        const formattedId = localHostInfo.device_id_formatted || localHostInfo.device_id || "---";
+        $("local-device-id").textContent = formattedId;
         $("local-assist-code").textContent = localPwdVisible ? (localHostInfo.password || "---") : "••••••••";
         $("toggle-local-pwd-btn").textContent = localPwdVisible ? "隐藏" : "显示";
+        if (!originInfo) {
+          $("sidebar-status-desc").textContent = `本机 ID: ${formattedId}`;
+        }
 
         const srcMap = { temporary: "· 临时验证码", saved: "· 固定密码", generated: "· 自动生成", cli: "· 启动指定" };
         $("local-pwd-source").textContent = srcMap[localHostInfo.password_source] || "";
@@ -3600,14 +3709,83 @@
           const data = await res.json();
           if (data && data.status === "ok" && data.device_id) {
             localHostInfo = data;
+            tauriBootPolling = false;
             renderLocalHostCard();
             if (showFeedback) showToast("已获取本机被控端实时信息");
-            return;
+            return true;
           }
         } catch (_) {}
         localHostInfo = null;
         renderLocalHostCard();
         if (showFeedback) showToast("未检测到本机运行的被控端服务");
+        return false;
+      }
+
+      function syncHostModeFieldsVisibility() {
+        const mode = $("host-mode-select").value;
+        $("host-relay-fields").classList.toggle("hidden", mode !== "relay");
+      }
+
+      async function syncTauriHostStatus() {
+        if (!hasTauriHostBridge()) return null;
+        try {
+          const st = await invokeTauri("get_bundled_host_status");
+          tauriHostStatus = st;
+          if (st) {
+            if (st.port) $("local-host-port-input").value = String(st.port);
+            $("host-mode-select").value = st.mode === "relay" ? "relay" : "direct";
+            $("host-autostart-cb").checked = st.auto_start !== false;
+            if (st.relay_url) {
+              $("host-relay-url").value = st.relay_url;
+            } else if (settings.relayUrl && !$("host-relay-url").value.trim()) {
+              $("host-relay-url").value = settings.relayUrl;
+            }
+            if (!$("host-relay-token").value.trim()) {
+              if (settings.relayToken) {
+                $("host-relay-token").value = settings.relayToken;
+              } else if (st.relay_token_set) {
+                $("host-relay-token").placeholder = "已保存中继密钥（留空保持不变）";
+              }
+            }
+            syncHostModeFieldsVisibility();
+          }
+          renderLocalHostCard();
+          return st;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function pollLocalHostUntilReady(maxTries = 20, intervalMs = 1000) {
+        if (localHostPollTimer) {
+          clearTimeout(localHostPollTimer);
+          localHostPollTimer = null;
+        }
+        let tries = 0;
+        tauriBootPolling = true;
+        renderLocalHostCard();
+
+        const step = async () => {
+          tries += 1;
+          const ok = await fetchLocalHostInfo(false);
+          if (ok) {
+            tauriBootPolling = false;
+            await syncTauriHostStatus();
+            // If in relay mode and still handshaking with relay server, refresh a few times
+            if (localHostInfo && localHostInfo.mode === "relay" && !localHostInfo.relay_connected && tries < maxTries) {
+              localHostPollTimer = setTimeout(step, 2000);
+            }
+            return;
+          }
+          if (tries >= maxTries) {
+            tauriBootPolling = false;
+            await syncTauriHostStatus();
+            renderLocalHostCard();
+            return;
+          }
+          localHostPollTimer = setTimeout(step, intervalMs);
+        };
+        step();
       }
 
       async function callLocalHostPost(path, bodyObj) {
@@ -3657,7 +3835,65 @@
       }
 
       // Local Host Assist Card Events
-      $("refresh-local-host-btn").addEventListener("click", () => fetchLocalHostInfo(true));
+      $("refresh-local-host-btn").addEventListener("click", async () => {
+        await syncTauriHostStatus();
+        await fetchLocalHostInfo(true);
+      });
+      $("host-mode-select").addEventListener("change", () => {
+        if ($("host-mode-select").value === "relay") {
+          if (!$("host-relay-url").value.trim() && settings.relayUrl) {
+            $("host-relay-url").value = settings.relayUrl;
+          }
+          if (!$("host-relay-token").value.trim() && settings.relayToken) {
+            $("host-relay-token").value = settings.relayToken;
+          }
+        }
+        syncHostModeFieldsVisibility();
+      });
+      $("host-apply-btn").addEventListener("click", async () => {
+        if (!hasTauriHostBridge()) return;
+        const mode = $("host-mode-select").value;
+        const relayUrl = $("host-relay-url").value.trim();
+        const relayToken = $("host-relay-token").value.trim();
+        const port = Number($("local-host-port-input").value) || 8765;
+        const autoStart = $("host-autostart-cb").checked;
+
+        if (mode === "relay" && !relayUrl) {
+          showToast("请先填写你的中继服务器地址（例如 http://你的阿里云IP:8765）");
+          return;
+        }
+        // Keep 连接设置 in sync when user configures relay here
+        if (mode === "relay" && relayUrl) {
+          settings.relayUrl = relayUrl;
+          if (relayToken) settings.relayToken = relayToken;
+          saveStorage();
+          populateSettingsForm();
+        }
+        showToast("正在重启内置被控端...");
+        const st = await invokeTauri("configure_bundled_host", {
+          mode,
+          relayUrl,
+          relayToken,
+          port,
+          autoStart
+        });
+        tauriHostStatus = st;
+        if (st && st.last_error) {
+          showToast(st.last_error);
+          renderLocalHostCard();
+          return;
+        }
+        pollLocalHostUntilReady(20, 1000);
+      });
+      $("host-stop-btn").addEventListener("click", async () => {
+        if (!hasTauriHostBridge()) return;
+        const st = await invokeTauri("stop_bundled_host");
+        tauriHostStatus = st;
+        tauriBootPolling = false;
+        localHostInfo = null;
+        renderLocalHostCard();
+        showToast("已停止内置被控端服务");
+      });
       $("copy-local-id-btn").addEventListener("click", () => {
         if (localHostInfo) copyTextWithToast(localHostInfo.device_id, "本机设备 ID");
       });
@@ -4511,7 +4747,17 @@
       populateSettingsForm();
       renderDevices();
       detectSameOriginServer();
-      fetchLocalHostInfo(false);
+      if (hasTauriHostBridge()) {
+        syncTauriHostStatus().then((st) => {
+          if (st && (st.running || st.auto_start || st.port_listening)) {
+            pollLocalHostUntilReady(20, 1000);
+          } else {
+            fetchLocalHostInfo(false);
+          }
+        });
+      } else {
+        fetchLocalHostInfo(false);
+      }
       if (devices.length) probeAllDevices();
     })();
   </script>

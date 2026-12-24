@@ -27,7 +27,7 @@ jobs:
       - name: Run server unit tests & Python compile check
         working-directory: server
         run: |
-          python -m py_compile *.py ../clients/desktop-pywebview/desktop_client.py
+          python -m py_compile *.py ../clients/desktop-pywebview/desktop_client.py ../scripts/build_host_binary.py
           python -m unittest discover -s tests -v
 
       - name: Validate JSON, UI sync, and JS syntax

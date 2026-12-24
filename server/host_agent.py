@@ -78,7 +78,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger("omnidesk.host")
 
-WEB_DIR = Path(__file__).resolve().parent / "web"
+_BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+WEB_DIR = _BUNDLE_ROOT / "web"
 KEYFRAME_INTERVAL_SECONDS = 2.0
 
 try:
@@ -99,7 +100,7 @@ except ImportError:
 try:
     from pynput.keyboard import Controller as KeyboardController, Key
     from pynput.mouse import Button, Controller as MouseController
-except ImportError:
+except Exception:
     KeyboardController = None  # type: ignore
     MouseController = None  # type: ignore
     Key = None  # type: ignore
@@ -209,7 +210,14 @@ class HostRuntimeConfig:
         self.relay_http_base = relay_ws_to_http_base(relay_ws_url) if relay_ws_url else ""
         self.config_path = config_path or default_host_config_path()
         self.accepting_connections = True
+        self.relay_connected = False
+        self.relay_error = ""
         self._lock = threading.Lock()
+
+    def set_relay_status(self, connected: bool, error: str = "") -> None:
+        with self._lock:
+            self.relay_connected = bool(connected)
+            self.relay_error = str(error or "")
 
     def refresh_password(self, persist: bool = False) -> str:
         new_pwd = generate_access_password(groups=2, group_len=4)
@@ -245,6 +253,8 @@ class HostRuntimeConfig:
             pwd = self.password
             src = self.password_source
             accepting = self.accepting_connections
+            relay_connected = self.relay_connected
+            relay_error = self.relay_error
 
         net = discover_host_addresses(self.port)
         urls = list(net["urls"])
@@ -273,6 +283,9 @@ class HostRuntimeConfig:
             "password": pwd,
             "password_source": src,
             "accepting_connections": accepting,
+            "relay_connected": relay_connected,
+            "relay_error": relay_error,
+            "relay_http_base": self.relay_http_base,
             "primary_url": primary_addr,
             "urls": urls,
             "connect_code": connect_code,
@@ -316,7 +329,11 @@ class ScreenCapturer:
             raise RuntimeError("Missing dependency 'mss'. Run: pip install -r requirements-host.txt")
         self._tls = threading.local()
         self.monitor_index = 1
-        self._monitors_cache = self._get_sct().monitors
+        try:
+            self._monitors_cache = self._get_sct().monitors
+        except Exception as exc:
+            logger.warning("Display not ready at startup (will retry on capture): %s", exc)
+            self._monitors_cache = []
         self._dx_cam: Any = None
         if dxcam is not None and platform.system() == "Windows":
             try:
@@ -466,48 +483,60 @@ class InputController:
     """Cross-platform mouse (absolute + trackpad relative) & keyboard injector with stuck-key prevention."""
 
     def __init__(self, capturer: ScreenCapturer) -> None:
-        if MouseController is None or KeyboardController is None:
-            raise RuntimeError("Missing dependency 'pynput'. Run: pip install -r requirements-host.txt")
-        self.mouse = MouseController()
-        self.keyboard = KeyboardController()
+        self.mouse: Any = None
+        self.keyboard: Any = None
+        if MouseController is not None and KeyboardController is not None:
+            try:
+                self.mouse = MouseController()
+                self.keyboard = KeyboardController()
+            except Exception as exc:
+                logger.warning("Input injector unavailable (view-only mode): %s", exc)
+                self.mouse = None
+                self.keyboard = None
+        else:
+            logger.warning("pynput unavailable (view-only mode)")
         self.capturer = capturer
         self.is_macos = platform.system() == "Darwin"
         self._lock = threading.Lock()
         self._pressed_keys: set[Any] = set()
         self._pressed_buttons: set[Any] = set()
 
-        self.special_keys = {
-            "Enter": Key.enter,
-            "Backspace": Key.backspace,
-            "Tab": Key.tab,
-            "Escape": Key.esc,
-            "Space": Key.space,
-            " ": Key.space,
-            "ArrowUp": Key.up,
-            "ArrowDown": Key.down,
-            "ArrowLeft": Key.left,
-            "ArrowRight": Key.right,
-            "Delete": Key.delete,
-            "Home": Key.home,
-            "End": Key.end,
-            "PageUp": Key.page_up,
-            "PageDown": Key.page_down,
-            "Shift": Key.shift,
-            "Control": Key.ctrl,
-            "Alt": Key.alt,
-            "Meta": Key.cmd,
-            "CapsLock": Key.caps_lock,
-        }
-        for i in range(1, 13):
-            fk = getattr(Key, f"f{i}", None)
-            if fk is not None:
-                self.special_keys[f"F{i}"] = fk
+        self.special_keys: dict[str, Any] = {}
+        if Key is not None:
+            self.special_keys = {
+                "Enter": Key.enter,
+                "Backspace": Key.backspace,
+                "Tab": Key.tab,
+                "Escape": Key.esc,
+                "Space": Key.space,
+                " ": Key.space,
+                "ArrowUp": Key.up,
+                "ArrowDown": Key.down,
+                "ArrowLeft": Key.left,
+                "ArrowRight": Key.right,
+                "Delete": Key.delete,
+                "Home": Key.home,
+                "End": Key.end,
+                "PageUp": Key.page_up,
+                "PageDown": Key.page_down,
+                "Shift": Key.shift,
+                "Control": Key.ctrl,
+                "Alt": Key.alt,
+                "Meta": Key.cmd,
+                "CapsLock": Key.caps_lock,
+            }
+            for i in range(1, 13):
+                fk = getattr(Key, f"f{i}", None)
+                if fk is not None:
+                    self.special_keys[f"F{i}"] = fk
 
-        self.button_map = {
-            "left": Button.left,
-            "right": Button.right,
-            "middle": Button.middle,
-        }
+        self.button_map: dict[str, Any] = {}
+        if Button is not None:
+            self.button_map = {
+                "left": Button.left,
+                "right": Button.right,
+                "middle": Button.middle,
+            }
 
     def _to_abs(self, nx: float, ny: float) -> tuple[int, int]:
         mon = self.capturer.current_monitor()
@@ -519,23 +548,32 @@ class InputController:
 
     def release_all(self) -> None:
         with self._lock:
-            for k in list(self._pressed_keys):
-                try:
-                    self.keyboard.release(k)
-                except Exception:
-                    pass
+            if self.keyboard is not None:
+                for k in list(self._pressed_keys):
+                    try:
+                        self.keyboard.release(k)
+                    except Exception:
+                        pass
             self._pressed_keys.clear()
-            for btn in list(self._pressed_buttons):
-                try:
-                    self.mouse.release(btn)
-                except Exception:
-                    pass
+            if self.mouse is not None:
+                for btn in list(self._pressed_buttons):
+                    try:
+                        self.mouse.release(btn)
+                    except Exception:
+                        pass
             self._pressed_buttons.clear()
 
     def handle_event(self, payload: dict[str, Any]) -> None:
         kind = payload.get("type")
         if kind == "release_all_keys":
             self.release_all()
+            return
+        if kind == "clipboard_set":
+            text = str(payload.get("text", ""))[:MAX_CLIPBOARD_CHARS]
+            if pyperclip is not None and text:
+                pyperclip.copy(text)
+            return
+        if self.mouse is None or self.keyboard is None:
             return
         if kind == "mouse_move":
             self.mouse.position = self._to_abs(payload["x"], payload["y"])
@@ -1564,6 +1602,7 @@ async def run_relay_agent(
                                 "audio_available": AUDIO_CAPTURE_AVAILABLE,
                             }
                         )
+                        host_cfg.set_relay_status(True, "")
                         logger.info("Connected to relay as '%s'", host_cfg.device_id)
                         authed_clients: set[str] = set()
                         client_states: Dict[str, SessionState] = {}
@@ -1750,6 +1789,7 @@ async def run_relay_agent(
                                     is_direct_mode=False,
                                 )
                         finally:
+                            host_cfg.set_relay_status(False, "")
                             for st in client_states.values():
                                 st.jpeg_streaming = False
                                 st.clipboard_sync = False
@@ -1763,6 +1803,7 @@ async def run_relay_agent(
                             await tunnel_mgr.close_all()
                             await webrtc_mgr.close_all()
             except Exception as exc:
+                host_cfg.set_relay_status(False, str(exc))
                 logger.warning("Relay connection lost (%s). Reconnecting in 5s...", exc)
                 await asyncio.sleep(5)
     finally:
