@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OmniDesk v2.2 Cross-Platform Host Agent (WebRTC + Smart Adaptive JPEG + Full File Manager + Two-Way Clipboard + Terminal)."""
+"""OmniDesk v2.3 Cross-Platform Host Agent (UU-style Auto ID/Password + WebRTC + Smart JPEG + File Manager + 2-Way Clipboard + Terminal)."""
 
 from __future__ import annotations
 
@@ -35,10 +35,19 @@ from protocol import (
     MAX_CLIPBOARD_CHARS,
     MAX_TERMINAL_OUTPUT_BYTES,
     TERMINAL_TIMEOUT_SECONDS,
+    build_connect_code,
     clamp_stream_config,
     compute_adaptive_quality,
+    default_host_config_path,
+    discover_host_addresses,
     extract_client_ip,
+    format_device_id,
+    generate_access_password,
+    is_allowed_local_origin,
+    is_direct_loopback_request,
+    load_or_create_host_credentials,
     parse_ice_servers,
+    relay_ws_to_http_base,
     verify_password,
 )
 from webrtc_engine import WEBRTC_AVAILABLE, WebRTCSessionManager
@@ -75,6 +84,120 @@ try:
     import pyperclip
 except ImportError:
     pyperclip = None  # type: ignore
+
+
+class HostRuntimeConfig:
+    """Mutable runtime host identity, live password, and UU-style connection info."""
+
+    def __init__(
+        self,
+        mode: str,
+        device_id: str,
+        password: str,
+        password_source: str,
+        port: int,
+        relay_ws_url: str = "",
+        config_path: Optional[Path] = None,
+    ) -> None:
+        self.mode = mode  # "direct" or "relay"
+        self.device_id = device_id
+        self.password = password
+        self.password_source = password_source
+        self.port = port
+        self.relay_ws_url = relay_ws_url
+        self.relay_http_base = relay_ws_to_http_base(relay_ws_url) if relay_ws_url else ""
+        self.config_path = config_path or default_host_config_path()
+        self.accepting_connections = True
+        self._lock = threading.Lock()
+
+    def refresh_password(self, persist: bool = False) -> str:
+        new_pwd = generate_access_password(groups=2, group_len=4)
+        with self._lock:
+            self.password = new_pwd
+            self.password_source = "saved" if persist else "temporary"
+        if persist:
+            try:
+                stored: Dict[str, Any] = {}
+                if self.config_path.exists():
+                    stored = json.loads(self.config_path.read_text(encoding="utf-8"))
+                stored["device_id"] = self.device_id
+                stored["password"] = new_pwd
+                self.config_path.parent.mkdir(parents=True, exist_ok=True)
+                self.config_path.write_text(json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8")
+                try:
+                    os.chmod(self.config_path, 0o600)
+                except OSError:
+                    pass
+            except Exception as exc:
+                logger.warning("Could not persist refreshed password: %s", exc)
+        logger.info("Access password refreshed (mode: %s)", self.password_source)
+        return new_pwd
+
+    def set_accepting(self, enabled: bool) -> bool:
+        with self._lock:
+            self.accepting_connections = bool(enabled)
+        logger.info("Remote assist acceptance set to: %s", self.accepting_connections)
+        return self.accepting_connections
+
+    def to_local_info(self) -> Dict[str, Any]:
+        with self._lock:
+            pwd = self.password
+            src = self.password_source
+            accepting = self.accepting_connections
+
+        net = discover_host_addresses(self.port)
+        urls = list(net["urls"])
+        if self.mode == "relay" and self.relay_http_base:
+            urls.insert(0, {"kind": "relay", "label": "公网中继地址", "url": self.relay_http_base})
+            primary_addr = self.relay_http_base
+        else:
+            primary_addr = net["primary_url"]
+
+        hostname = socket.gethostname()
+        connect_code = build_connect_code(
+            mode=self.mode,
+            addr=primary_addr,
+            password=pwd,
+            device_id=self.device_id if self.mode == "relay" else "",
+            name=hostname,
+        )
+        return {
+            "status": "ok",
+            "mode": self.mode,
+            "hostname": hostname,
+            "platform": platform.system(),
+            "device_id": self.device_id,
+            "device_id_formatted": format_device_id(self.device_id),
+            "password": pwd,
+            "password_source": src,
+            "accepting_connections": accepting,
+            "primary_url": primary_addr,
+            "urls": urls,
+            "connect_code": connect_code,
+            "webrtc_available": WEBRTC_AVAILABLE,
+            "clipboard_available": pyperclip is not None,
+        }
+
+    def print_startup_banner(self) -> None:
+        info = self.to_local_info()
+        lines = [
+            "",
+            "╔══════════════════════════════════════════════════════════════════╗",
+            "║            OmniDesk v2.3 被控端已就绪（UU 风格快捷连接）         ║",
+            "╠══════════════════════════════════════════════════════════════════╣",
+            f"║  本机设备 ID : {info['device_id_formatted']:<49}║",
+            f"║  访问验证码  : {info['password']:<49}║",
+            f"║  运行模式    : {('公网 VPS 中继' if self.mode == 'relay' else '局域网 / Tailscale 直连'):<45}║",
+        ]
+        for entry in info["urls"][:4]:
+            label_txt = f"{entry['label']}: {entry['url']}"
+            lines.append(f"║  {label_txt:<64}║")
+        lines.append("╠══════════════════════════════════════════════════════════════════╣")
+        lines.append("║  一键连接口令（复制到客户端「远程协助」即可一键自动填入并连接）：  ║")
+        lines.append("╚══════════════════════════════════════════════════════════════════╝")
+        lines.append(info["connect_code"])
+        lines.append("")
+        print("\n".join(lines), flush=True)
 
 
 class ScreenCapturer:
@@ -126,7 +249,6 @@ class ScreenCapturer:
         if scale < 0.99:
             new_w = max(320, int(img.width * scale))
             new_h = max(180, int(img.height * scale))
-            # Ensure even dimensions for H.264 / YUV420p encoders
             new_w -= new_w % 2
             new_h -= new_h % 2
             img = img.resize((new_w, new_h), Image.Resampling.BILINEAR)
@@ -138,17 +260,14 @@ class ScreenCapturer:
         return img
 
     def _fast_shot_digest(self, shot: Any, scale: float, quality: int) -> bytes:
-        """Sample raw BGRA buffer with stride to detect screen updates in <1ms."""
         h = hashlib.blake2b(digest_size=16)
         h.update(f"{self.monitor_index}:{shot.size}:{scale:.2f}:{quality}".encode("ascii"))
         mv = memoryview(shot.bgra)
-        # Stride 256 bytes (~64 pixels) catches cursor, typing, and window changes with minimal CPU
         h.update(mv[::256])
         return h.digest()
 
     def _encode_jpeg(self, img: Image.Image, quality: int) -> bytes:
         buf = io.BytesIO()
-        # High quality >= 85 uses 4:4:4 subsampling=0 for crisp text/code; lower uses 4:2:0 for smaller payloads
         subsampling = 0 if quality >= 85 else 2
         img.save(buf, format="JPEG", quality=quality, subsampling=subsampling, optimize=False)
         return buf.getvalue()
@@ -167,7 +286,6 @@ class ScreenCapturer:
         last_digest: Optional[bytes],
         force: bool = False,
     ) -> Tuple[Optional[bytes], bytes]:
-        """Skip JPEG encoding and network transmission when screen content is unchanged."""
         sct = self._get_sct()
         mon = self.current_monitor()
         shot = sct.grab(mon)
@@ -217,7 +335,6 @@ class InputController:
         self._lock = threading.Lock()
         self._pressed_keys: set[Any] = set()
         self._pressed_buttons: set[Any] = set()
-        self._modifier_keys = {Key.ctrl, Key.alt, Key.cmd, Key.shift}
 
         self.special_keys = {
             "Enter": Key.enter,
@@ -261,7 +378,6 @@ class InputController:
         return x, y
 
     def release_all(self) -> None:
-        """Release all tracked held keys and mouse buttons (prevents stuck modifiers on blur/disconnect)."""
         with self._lock:
             for k in list(self._pressed_keys):
                 try:
@@ -328,7 +444,6 @@ class InputController:
     def _resolve_key(self, key_name: str, code_name: str = "") -> Any:
         if key_name in self.special_keys:
             return self.special_keys[key_name]
-        # When Ctrl/Alt/Cmd is pressed (or IME is active), physical `event.code` is far more reliable
         with self._lock:
             has_command_mod = any(m in self._pressed_keys for m in (Key.ctrl, Key.alt, Key.cmd))
         if (has_command_mod or key_name in ("Process", "Unidentified", "")) and code_name in _CODE_TO_CHAR:
@@ -393,7 +508,6 @@ class SessionState:
 
 
 def collect_host_stats(file_root: Path) -> Dict[str, Any]:
-    """Collect lightweight host diagnostics using Python stdlib only."""
     disk = shutil.disk_usage(str(file_root))
     load_avg: Optional[List[float]] = None
     if hasattr(os, "getloadavg"):
@@ -432,7 +546,6 @@ def _clipboard_digest(text: str) -> str:
 
 
 async def run_terminal_command(cmd: str, state: SessionState) -> Dict[str, Any]:
-    """Execute a shell command asynchronously with per-session cwd persistence and safety caps."""
     stripped = cmd.strip()
     if not stripped:
         return {
@@ -533,7 +646,6 @@ async def _clipboard_watcher_loop(
     state: SessionState,
     send_json: Callable[[Dict[str, Any]], Coroutine[Any, Any, None]],
 ) -> None:
-    """Poll host clipboard when client enables two-way sync and push external changes."""
     loop = asyncio.get_running_loop()
     initial = await loop.run_in_executor(None, _read_clipboard_safe)
     state.last_clipboard_hash = _clipboard_digest(initial)
@@ -564,7 +676,6 @@ async def dispatch_authenticated_message(
     bg_tasks: Set[asyncio.Task[Any]],
     terminal_enabled: bool = True,
 ) -> None:
-    """Unified handler for WebRTC signaling, file CRUD/transfer, clipboard, stats, terminal, and input events."""
     msg_type = payload.get("type")
 
     if msg_type == "ping":
@@ -778,7 +889,6 @@ async def dispatch_authenticated_message(
         _track_background_task(bg_tasks, _run_term())
         return
 
-    # Fallback: mouse / keyboard / shortcut events
     try:
         controller.handle_event(payload)
     except Exception as exc:
@@ -787,19 +897,90 @@ async def dispatch_authenticated_message(
 
 @web.middleware
 async def direct_cors_middleware(request: web.Request, handler):
+    origin = request.headers.get("Origin", "")
+    is_local_api = request.path.startswith("/api/local-")
+
     if request.method == "OPTIONS":
         resp = web.Response(status=204)
     else:
         resp = await handler(request)
-    if request.path.startswith("/api/"):
+
+    if is_local_api:
+        # Strict anti-CSRF CORS: only echo trusted localhost/Tauri desktop origins
+        if origin and is_allowed_local_origin(origin):
+            resp.headers["Access-Control-Allow-Origin"] = origin
+            resp.headers["Vary"] = "Origin"
+            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+            resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    elif request.path.startswith("/api/"):
         resp.headers["Access-Control-Allow-Origin"] = "*"
         resp.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
         resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
     return resp
 
 
+def _attach_local_control_routes(app: web.Application, host_cfg: HostRuntimeConfig) -> None:
+    """Attach strictly loopback-only local control endpoints for the UU-style Assist card."""
+
+    def _require_loopback(request: web.Request) -> None:
+        if not is_direct_loopback_request(request.remote, request.headers):
+            raise web.HTTPForbidden(text="Local control API is restricted to 127.0.0.1")
+        origin = request.headers.get("Origin")
+        if not is_allowed_local_origin(origin):
+            raise web.HTTPForbidden(text="Disallowed origin for local control API")
+
+    async def local_info_handler(request: web.Request) -> web.Response:
+        _require_loopback(request)
+        return web.json_response(host_cfg.to_local_info())
+
+    async def local_refresh_pwd_handler(request: web.Request) -> web.Response:
+        _require_loopback(request)
+        persist = False
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                persist = bool(body.get("persist", False))
+        except Exception:
+            pass
+        host_cfg.refresh_password(persist=persist)
+        return web.json_response(host_cfg.to_local_info())
+
+    async def local_toggle_accept_handler(request: web.Request) -> web.Response:
+        _require_loopback(request)
+        enabled = not host_cfg.accepting_connections
+        try:
+            body = await request.json()
+            if isinstance(body, dict) and "enabled" in body:
+                enabled = bool(body["enabled"])
+        except Exception:
+            pass
+        host_cfg.set_accepting(enabled)
+        return web.json_response(host_cfg.to_local_info())
+
+    app.router.add_get("/api/local-host-info", local_info_handler)
+    app.router.add_post("/api/local-refresh-password", local_refresh_pwd_handler)
+    app.router.add_post("/api/local-toggle-accept", local_toggle_accept_handler)
+
+
+async def _start_loopback_control_sidecar(host_cfg: HostRuntimeConfig, port: int) -> Optional[web.AppRunner]:
+    """Run a tiny loopback-only control API alongside relay mode so the local UI can show ID/password."""
+    app = web.Application(middlewares=[direct_cors_middleware])
+    _attach_local_control_routes(app, host_cfg)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        site = web.TCPSite(runner, "127.0.0.1", port)
+        await site.start()
+        logger.info("Local UU Assist control API ready on http://127.0.0.1:%d", port)
+        return runner
+    except OSError as exc:
+        logger.debug("Loopback control sidecar skipped on port %d: %s", port, exc)
+        await runner.cleanup()
+        return None
+
+
 def create_direct_app(
-    password: str,
+    host_cfg: HostRuntimeConfig,
     capturer: ScreenCapturer,
     controller: InputController,
     webrtc_mgr: WebRTCSessionManager,
@@ -836,9 +1017,10 @@ def create_direct_app(
             {
                 "status": "ok",
                 "mode": "direct",
-                "version": "2.2",
+                "version": "2.3",
                 "hostname": socket.gethostname(),
                 "platform": platform.system(),
+                "accepting_connections": host_cfg.accepting_connections,
                 "webrtc_available": WEBRTC_AVAILABLE,
                 "terminal_enabled": terminal_enabled,
                 "clipboard_available": pyperclip is not None,
@@ -901,12 +1083,17 @@ def create_direct_app(
                     continue
 
                 if payload.get("type") == "auth":
+                    if not host_cfg.accepting_connections:
+                        await send_json(
+                            {"type": "auth_result", "ok": False, "message": "被控端已关闭「允许被远程协助」"}
+                        )
+                        continue
                     if limiter.is_blocked(client_ip):
                         await send_json(
                             {"type": "auth_result", "ok": False, "message": "尝试次数过多，请 1 分钟后再试"}
                         )
                         continue
-                    if verify_password(str(payload.get("password", "")), password):
+                    if verify_password(str(payload.get("password", "")), host_cfg.password):
                         limiter.reset(client_ip)
                         authed = True
                         await send_json(
@@ -930,7 +1117,7 @@ def create_direct_app(
                             ensure_jpeg_loop()
                     else:
                         limiter.record_failure(client_ip)
-                        await send_json({"type": "auth_result", "ok": False, "message": "访问密码错误"})
+                        await send_json({"type": "auth_result", "ok": False, "message": "访问密码或验证码错误"})
                     continue
 
                 if not authed:
@@ -968,6 +1155,7 @@ def create_direct_app(
     app.router.add_get("/icon.svg", icon_handler)
     app.router.add_get("/api/health", health_handler)
     app.router.add_get("/ws/client", ws_handler)
+    _attach_local_control_routes(app, host_cfg)
     if WEB_DIR.exists():
         app.router.add_static("/static/", WEB_DIR)
     return app
@@ -976,7 +1164,7 @@ def create_direct_app(
 async def run_direct_server(
     host: str,
     port: int,
-    password: str,
+    host_cfg: HostRuntimeConfig,
     capturer: ScreenCapturer,
     controller: InputController,
     webrtc_mgr: WebRTCSessionManager,
@@ -985,7 +1173,7 @@ async def run_direct_server(
     terminal_enabled: bool = True,
 ) -> None:
     app = create_direct_app(
-        password=password,
+        host_cfg=host_cfg,
         capturer=capturer,
         controller=controller,
         webrtc_mgr=webrtc_mgr,
@@ -997,7 +1185,7 @@ async def run_direct_server(
     await runner.setup()
     site = web.TCPSite(runner, host, port)
     await site.start()
-    logger.info("OmniDesk v2.2 Direct Host listening on http://%s:%d", host, port)
+    host_cfg.print_startup_banner()
     logger.info(
         "Platform: %s | WebRTC: %s | Terminal: %s | Clipboard: %s | File Root: %s",
         platform.system(),
@@ -1011,8 +1199,7 @@ async def run_direct_server(
 
 async def run_relay_agent(
     relay_url: str,
-    device_id: str,
-    password: str,
+    host_cfg: HostRuntimeConfig,
     capturer: ScreenCapturer,
     controller: InputController,
     webrtc_mgr: WebRTCSessionManager,
@@ -1020,202 +1207,224 @@ async def run_relay_agent(
     ice_servers: List[Dict[str, Any]],
     relay_token: str = "",
     terminal_enabled: bool = True,
+    enable_local_api: bool = True,
+    local_api_port: int = 8765,
 ) -> None:
     limiter = AuthRateLimiter()
     sep = "&" if "?" in relay_url else "?"
-    encoded_id = urllib.parse.quote(device_id, safe="")
+    encoded_id = urllib.parse.quote(host_cfg.device_id, safe="")
     full_url = f"{relay_url}{sep}device_id={encoded_id}"
     headers = {"X-Relay-Token": relay_token} if relay_token else {}
 
-    while True:
-        try:
-            async with aiohttp.ClientSession() as session:
-                logger.info("Connecting to relay: %s", full_url)
-                async with session.ws_connect(
-                    full_url,
-                    headers=headers,
-                    heartbeat=20,
-                    max_msg_size=8 * 1024 * 1024,
-                ) as ws:
-                    logger.info(
-                        "Connected to relay as '%s' (WebRTC: %s | Terminal: %s | File Root: %s)",
-                        device_id,
-                        "enabled" if WEBRTC_AVAILABLE else "JPEG fallback",
-                        "enabled" if terminal_enabled else "disabled",
-                        file_mgr.root_dir,
-                    )
-                    authed_clients: set[str] = set()
-                    client_states: Dict[str, SessionState] = {}
-                    client_tasks: Dict[str, Set[asyncio.Task[Any]]] = {}
-                    stream_task: Optional[asyncio.Task[None]] = None
+    sidecar: Optional[web.AppRunner] = None
+    if enable_local_api:
+        sidecar = await _start_loopback_control_sidecar(host_cfg, local_api_port)
 
-                    def active_jpeg_state() -> Optional[SessionState]:
-                        for cid in authed_clients:
-                            st = client_states.get(cid)
-                            if st is not None and st.jpeg_streaming:
-                                return st
-                        return None
+    host_cfg.print_startup_banner()
+    try:
+        while True:
+            try:
+                async with aiohttp.ClientSession() as session:
+                    logger.info("Connecting to relay: %s", full_url)
+                    async with session.ws_connect(
+                        full_url,
+                        headers=headers,
+                        heartbeat=20,
+                        max_msg_size=8 * 1024 * 1024,
+                    ) as ws:
+                        logger.info(
+                            "Connected to relay as '%s' (WebRTC: %s | Terminal: %s | File Root: %s)",
+                            host_cfg.device_id,
+                            "enabled" if WEBRTC_AVAILABLE else "JPEG fallback",
+                            "enabled" if terminal_enabled else "disabled",
+                            file_mgr.root_dir,
+                        )
+                        authed_clients: set[str] = set()
+                        client_states: Dict[str, SessionState] = {}
+                        client_tasks: Dict[str, Set[asyncio.Task[Any]]] = {}
+                        stream_task: Optional[asyncio.Task[None]] = None
 
-                    async def jpeg_loop() -> None:
-                        loop = asyncio.get_running_loop()
-                        last_digest: Optional[bytes] = None
-                        last_sent_ts = 0.0
-                        while not ws.closed:
-                            st = active_jpeg_state()
-                            if st is None:
-                                break
-                            t0 = time.monotonic()
-                            force = any(
-                                s.force_keyframe for s in client_states.values() if s.jpeg_streaming
-                            ) or (t0 - last_sent_ts >= KEYFRAME_INTERVAL_SECONDS)
-                            for s in client_states.values():
-                                s.force_keyframe = False
-                            try:
-                                frame, last_digest = await loop.run_in_executor(
-                                    None,
-                                    capturer.grab_jpeg_if_changed,
-                                    st.scale,
-                                    st.effective_quality(),
-                                    last_digest,
-                                    force,
-                                )
-                                if frame is not None:
-                                    await ws.send_bytes(frame)
-                                    last_sent_ts = time.monotonic()
-                            except asyncio.CancelledError:
-                                break
-                            except Exception:
-                                break
-                            elapsed = time.monotonic() - t0
-                            await asyncio.sleep(max(0.005, (1.0 / st.fps) - elapsed))
+                        def active_jpeg_state() -> Optional[SessionState]:
+                            for cid in authed_clients:
+                                st = client_states.get(cid)
+                                if st is not None and st.jpeg_streaming:
+                                    return st
+                            return None
 
-                    def ensure_jpeg_loop() -> None:
-                        nonlocal stream_task
-                        if active_jpeg_state() is not None and (stream_task is None or stream_task.done()):
-                            stream_task = asyncio.create_task(jpeg_loop())
-
-                    try:
-                        async for msg in ws:
-                            if msg.type != WSMsgType.TEXT:
-                                continue
-                            try:
-                                payload = json.loads(msg.data)
-                            except json.JSONDecodeError:
-                                continue
-
-                            client_id = str(payload.get("_client_id", "default"))
-
-                            async def send_to_client(data: Dict[str, Any], cid: str = client_id) -> None:
-                                if not ws.closed:
-                                    out = dict(data)
-                                    out["_client_id"] = cid
-                                    await ws.send_json(out)
-
-                            msg_type = payload.get("type")
-                            if msg_type == "client_disconnected":
-                                authed_clients.discard(client_id)
-                                removed = client_states.pop(client_id, None)
-                                if removed is not None:
-                                    removed.clipboard_sync = False
-                                for task in list(client_tasks.pop(client_id, set())):
-                                    task.cancel()
-                                controller.release_all()
-                                file_mgr.abort_client_uploads(client_id)
-                                await webrtc_mgr.close_client(client_id)
-                                continue
-
-                            if msg_type == "pause_stream":
-                                for st in client_states.values():
-                                    st.jpeg_streaming = False
-                                continue
-
-                            if msg_type == "auth":
-                                client_ip = str(payload.get("client_ip", "relay-client"))
-                                if limiter.is_blocked(client_ip):
-                                    await send_to_client(
-                                        {"type": "auth_result", "ok": False, "message": "尝试次数过多，请稍后再试"}
+                        async def jpeg_loop() -> None:
+                            loop = asyncio.get_running_loop()
+                            last_digest: Optional[bytes] = None
+                            last_sent_ts = 0.0
+                            while not ws.closed:
+                                st = active_jpeg_state()
+                                if st is None:
+                                    break
+                                t0 = time.monotonic()
+                                force = any(
+                                    s.force_keyframe for s in client_states.values() if s.jpeg_streaming
+                                ) or (t0 - last_sent_ts >= KEYFRAME_INTERVAL_SECONDS)
+                                for s in client_states.values():
+                                    s.force_keyframe = False
+                                try:
+                                    frame, last_digest = await loop.run_in_executor(
+                                        None,
+                                        capturer.grab_jpeg_if_changed,
+                                        st.scale,
+                                        st.effective_quality(),
+                                        last_digest,
+                                        force,
                                     )
+                                    if frame is not None:
+                                        await ws.send_bytes(frame)
+                                        last_sent_ts = time.monotonic()
+                                except asyncio.CancelledError:
+                                    break
+                                except Exception:
+                                    break
+                                elapsed = time.monotonic() - t0
+                                await asyncio.sleep(max(0.005, (1.0 / st.fps) - elapsed))
+
+                        def ensure_jpeg_loop() -> None:
+                            nonlocal stream_task
+                            if active_jpeg_state() is not None and (stream_task is None or stream_task.done()):
+                                stream_task = asyncio.create_task(jpeg_loop())
+
+                        try:
+                            async for msg in ws:
+                                if msg.type != WSMsgType.TEXT:
                                     continue
-                                if verify_password(str(payload.get("password", "")), password):
-                                    limiter.reset(client_ip)
-                                    authed_clients.add(client_id)
-                                    st = client_states.setdefault(
-                                        client_id, SessionState(initial_cwd=file_mgr.root_dir)
-                                    )
-                                    client_tasks.setdefault(client_id, set())
-                                    await send_to_client(
-                                        {
-                                            "type": "auth_result",
-                                            "ok": True,
-                                            "hostname": socket.gethostname(),
-                                            "platform": platform.system(),
-                                            "monitors": capturer.list_monitors(),
-                                            "active_monitor": capturer.monitor_index,
-                                            "webrtc_available": WEBRTC_AVAILABLE,
-                                            "terminal_enabled": terminal_enabled,
-                                            "clipboard_available": pyperclip is not None,
-                                            "cwd": str(st.terminal_cwd),
-                                            "ice_servers": ice_servers,
-                                        }
-                                    )
-                                    if not WEBRTC_AVAILABLE:
-                                        st.jpeg_streaming = True
-                                        st.force_keyframe = True
-                                        ensure_jpeg_loop()
-                                else:
-                                    limiter.record_failure(client_ip)
-                                    await send_to_client(
-                                        {"type": "auth_result", "ok": False, "message": "访问密码错误"}
-                                    )
-                                continue
+                                try:
+                                    payload = json.loads(msg.data)
+                                except json.JSONDecodeError:
+                                    continue
 
-                            if client_id not in authed_clients:
-                                await send_to_client({"type": "error", "message": "未认证连接"})
-                                continue
+                                client_id = str(payload.get("_client_id", "default"))
 
-                            st = client_states.setdefault(
-                                client_id, SessionState(initial_cwd=file_mgr.root_dir)
-                            )
-                            bg_tasks = client_tasks.setdefault(client_id, set())
-                            await dispatch_authenticated_message(
-                                payload,
-                                client_id,
-                                st,
-                                capturer,
-                                controller,
-                                webrtc_mgr,
-                                file_mgr,
-                                send_to_client,
-                                ensure_jpeg_loop,
-                                bg_tasks,
-                                terminal_enabled=terminal_enabled,
-                            )
-                    finally:
-                        for st in client_states.values():
-                            st.jpeg_streaming = False
-                            st.clipboard_sync = False
-                        if stream_task is not None:
-                            stream_task.cancel()
-                        for tasks in client_tasks.values():
-                            for task in list(tasks):
-                                task.cancel()
-                        controller.release_all()
-                        file_mgr.cleanup_all()
-                        await webrtc_mgr.close_all()
-        except Exception as exc:
-            logger.warning("Relay connection lost (%s). Reconnecting in 5s...", exc)
-            await asyncio.sleep(5)
+                                async def send_to_client(data: Dict[str, Any], cid: str = client_id) -> None:
+                                    if not ws.closed:
+                                        out = dict(data)
+                                        out["_client_id"] = cid
+                                        await ws.send_json(out)
+
+                                msg_type = payload.get("type")
+                                if msg_type == "client_disconnected":
+                                    authed_clients.discard(client_id)
+                                    removed = client_states.pop(client_id, None)
+                                    if removed is not None:
+                                        removed.clipboard_sync = False
+                                    for task in list(client_tasks.pop(client_id, set())):
+                                        task.cancel()
+                                    controller.release_all()
+                                    file_mgr.abort_client_uploads(client_id)
+                                    await webrtc_mgr.close_client(client_id)
+                                    continue
+
+                                if msg_type == "pause_stream":
+                                    for st in client_states.values():
+                                        st.jpeg_streaming = False
+                                    continue
+
+                                if msg_type == "auth":
+                                    if not host_cfg.accepting_connections:
+                                        await send_to_client(
+                                            {"type": "auth_result", "ok": False, "message": "被控端已关闭「允许被远程协助」"}
+                                        )
+                                        continue
+                                    client_ip = str(payload.get("client_ip", "relay-client"))
+                                    if limiter.is_blocked(client_ip):
+                                        await send_to_client(
+                                            {"type": "auth_result", "ok": False, "message": "尝试次数过多，请稍后再试"}
+                                        )
+                                        continue
+                                    if verify_password(str(payload.get("password", "")), host_cfg.password):
+                                        limiter.reset(client_ip)
+                                        authed_clients.add(client_id)
+                                        st = client_states.setdefault(
+                                            client_id, SessionState(initial_cwd=file_mgr.root_dir)
+                                        )
+                                        client_tasks.setdefault(client_id, set())
+                                        await send_to_client(
+                                            {
+                                                "type": "auth_result",
+                                                "ok": True,
+                                                "hostname": socket.gethostname(),
+                                                "platform": platform.system(),
+                                                "monitors": capturer.list_monitors(),
+                                                "active_monitor": capturer.monitor_index,
+                                                "webrtc_available": WEBRTC_AVAILABLE,
+                                                "terminal_enabled": terminal_enabled,
+                                                "clipboard_available": pyperclip is not None,
+                                                "cwd": str(st.terminal_cwd),
+                                                "ice_servers": ice_servers,
+                                            }
+                                        )
+                                        if not WEBRTC_AVAILABLE:
+                                            st.jpeg_streaming = True
+                                            st.force_keyframe = True
+                                            ensure_jpeg_loop()
+                                    else:
+                                        limiter.record_failure(client_ip)
+                                        await send_to_client(
+                                            {"type": "auth_result", "ok": False, "message": "访问密码或验证码错误"}
+                                        )
+                                    continue
+
+                                if client_id not in authed_clients:
+                                    await send_to_client({"type": "error", "message": "未认证连接"})
+                                    continue
+
+                                st = client_states.setdefault(
+                                    client_id, SessionState(initial_cwd=file_mgr.root_dir)
+                                )
+                                bg_tasks = client_tasks.setdefault(client_id, set())
+                                await dispatch_authenticated_message(
+                                    payload,
+                                    client_id,
+                                    st,
+                                    capturer,
+                                    controller,
+                                    webrtc_mgr,
+                                    file_mgr,
+                                    send_to_client,
+                                    ensure_jpeg_loop,
+                                    bg_tasks,
+                                    terminal_enabled=terminal_enabled,
+                                )
+                        finally:
+                            for st in client_states.values():
+                                st.jpeg_streaming = False
+                                st.clipboard_sync = False
+                            if stream_task is not None:
+                                stream_task.cancel()
+                            for tasks in client_tasks.values():
+                                for task in list(tasks):
+                                    task.cancel()
+                            controller.release_all()
+                            file_mgr.cleanup_all()
+                            await webrtc_mgr.close_all()
+            except Exception as exc:
+                logger.warning("Relay connection lost (%s). Reconnecting in 5s...", exc)
+                await asyncio.sleep(5)
+    finally:
+        if sidecar is not None:
+            await sidecar.cleanup()
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="OmniDesk v2.2 Cross-Platform Host Agent")
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--direct", action="store_true", help="Embedded Web/WS server (LAN/Tailscale)")
+    parser = argparse.ArgumentParser(
+        description="OmniDesk v2.3 Host Agent — run with zero arguments for UU-style auto ID/password!"
+    )
+    mode = parser.add_mutually_exclusive_group(required=False)
+    mode.add_argument("--direct", action="store_true", help="Embedded Web/WS server (default if --relay is omitted)")
     mode.add_argument("--relay", type=str, help="Relay WebSocket URL (e.g. wss://remote.example.com/ws/host)")
 
     parser.add_argument("--host", default="0.0.0.0", help="Bind address for direct mode (default: 0.0.0.0)")
-    parser.add_argument("--port", type=int, default=8765, help="Port for direct mode (default: 8765)")
-    parser.add_argument("--device-id", default=socket.gethostname(), help="Device ID for relay mode")
+    parser.add_argument("--port", type=int, default=8765, help="Port for direct mode / local control API (default: 8765)")
+    parser.add_argument(
+        "--device-id",
+        default="",
+        help="Custom Device ID (leave empty to auto-generate a persistent 9-digit UU-style ID)",
+    )
     parser.add_argument(
         "--relay-token",
         default=os.environ.get("OMNIDESK_RELAY_TOKEN", ""),
@@ -1224,7 +1433,22 @@ def main() -> None:
     parser.add_argument(
         "--password",
         default=os.environ.get("OMNIDESK_PASSWORD", ""),
-        help="Access password (or set OMNIDESK_PASSWORD env var)",
+        help="Access password (leave empty to auto-generate & save in ~/.omnidesk/host_config.json)",
+    )
+    parser.add_argument(
+        "--temp-password",
+        action="store_true",
+        help="Generate a one-time temporary password for this session without saving to disk",
+    )
+    parser.add_argument(
+        "--rotate-password",
+        action="store_true",
+        help="Regenerate and persist a new permanent access password",
+    )
+    parser.add_argument(
+        "--config-path",
+        default="",
+        help="Custom path for persistent host_config.json (default: ~/.omnidesk/host_config.json)",
     )
     parser.add_argument(
         "--file-root",
@@ -1235,6 +1459,11 @@ def main() -> None:
         "--disable-terminal",
         action="store_true",
         help="Disable the built-in remote shell execution feature",
+    )
+    parser.add_argument(
+        "--no-local-api",
+        action="store_true",
+        help="Disable the loopback-only local control API sidecar in relay mode",
     )
     parser.add_argument(
         "--stun",
@@ -1248,9 +1477,25 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if not args.password:
-        logger.error("Please provide --password or set OMNIDESK_PASSWORD environment variable.")
-        sys.exit(1)
+    cfg_path = Path(args.config_path).expanduser() if args.config_path else default_host_config_path()
+    creds = load_or_create_host_credentials(
+        config_path=cfg_path,
+        explicit_device_id=args.device_id,
+        explicit_password=args.password,
+        temp_password=args.temp_password,
+        rotate_password=args.rotate_password,
+    )
+
+    is_relay = bool(args.relay)
+    host_cfg = HostRuntimeConfig(
+        mode="relay" if is_relay else "direct",
+        device_id=creds["device_id"],
+        password=creds["password"],
+        password_source=creds["password_source"],
+        port=args.port,
+        relay_ws_url=args.relay or "",
+        config_path=cfg_path,
+    )
 
     ice_servers = parse_ice_servers(args.stun, args.turn)
     capturer = ScreenCapturer()
@@ -1260,12 +1505,12 @@ def main() -> None:
     terminal_enabled = not args.disable_terminal
 
     try:
-        if args.direct:
+        if not is_relay:
             asyncio.run(
                 run_direct_server(
                     args.host,
                     args.port,
-                    args.password,
+                    host_cfg,
                     capturer,
                     controller,
                     webrtc_mgr,
@@ -1278,8 +1523,7 @@ def main() -> None:
             asyncio.run(
                 run_relay_agent(
                     args.relay,
-                    args.device_id,
-                    args.password,
+                    host_cfg,
                     capturer,
                     controller,
                     webrtc_mgr,
@@ -1287,10 +1531,12 @@ def main() -> None:
                     ice_servers,
                     relay_token=args.relay_token,
                     terminal_enabled=terminal_enabled,
+                    enable_local_api=not args.no_local_api,
+                    local_api_port=args.port,
                 )
             )
     except KeyboardInterrupt:
-        logger.info("OmniDesk v2.2 Host stopped.")
+        logger.info("OmniDesk v2.3 Host stopped.")
     finally:
         controller.release_all()
         file_mgr.cleanup_all()

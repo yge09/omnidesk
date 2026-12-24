@@ -10,10 +10,19 @@ from pathlib import Path
 from file_manager import FileTransferManager
 from protocol import (
     AuthRateLimiter,
+    build_connect_code,
     clamp_stream_config,
     compute_adaptive_quality,
+    discover_host_addresses,
     extract_client_ip,
+    format_device_id,
+    generate_access_password,
+    generate_device_id,
+    is_allowed_local_origin,
+    is_direct_loopback_request,
+    load_or_create_host_credentials,
     parse_ice_servers,
+    relay_ws_to_http_base,
     resolve_safe_path,
     verify_password,
     verify_relay_token,
@@ -167,6 +176,61 @@ class TestOmniDeskV2(unittest.TestCase):
 
     def test_stream_config_clamp(self) -> None:
         self.assertEqual(clamp_stream_config(120, 10, 5.0), (30, 20, 1.0))
+
+    def test_uu_style_auto_credentials_and_persistence(self) -> None:
+        dev_id = generate_device_id()
+        self.assertEqual(len(dev_id), 9)
+        self.assertTrue(dev_id.isdigit())
+        self.assertNotEqual(dev_id[0], "0")
+        self.assertEqual(len(format_device_id(dev_id).split(" ")), 3)
+
+        pwd = generate_access_password()
+        self.assertRegex(pwd, r"^[A-Z2-9]{4}-[A-Z2-9]{4}$")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "host_config.json"
+            first = load_or_create_host_credentials(config_path=cfg)
+            self.assertTrue(cfg.exists())
+            second = load_or_create_host_credentials(config_path=cfg)
+            self.assertEqual(first["device_id"], second["device_id"])
+            self.assertEqual(first["password"], second["password"])
+
+            # Temporary password does not overwrite saved permanent password
+            temp = load_or_create_host_credentials(config_path=cfg, temp_password=True)
+            self.assertEqual(temp["password_source"], "temporary")
+            third = load_or_create_host_credentials(config_path=cfg)
+            self.assertEqual(third["password"], first["password"])
+
+    def test_connect_code_and_host_discovery(self) -> None:
+        code = build_connect_code(
+            mode="relay",
+            addr="https://remote.example.com",
+            password="K7M4-P9X2",
+            device_id="842 910 356",
+            name="office-pc",
+        )
+        self.assertTrue(code.startswith("omnidesk://connect?"))
+        self.assertIn("id=842910356", code)
+        self.assertIn("pwd=K7M4-P9X2", code)
+        self.assertEqual(relay_ws_to_http_base("wss://remote.example.com/ws/host"), "https://remote.example.com")
+
+        net = discover_host_addresses(8765)
+        self.assertTrue(net["primary_url"].startswith("http://"))
+        self.assertTrue(any(u["kind"] == "local" for u in net["urls"]))
+
+    def test_local_control_api_security_guards(self) -> None:
+        self.assertTrue(is_direct_loopback_request("127.0.0.1", {}))
+        self.assertTrue(is_direct_loopback_request("::1", {}))
+        # Reject LAN peers and reverse-proxied requests even when remote is 127.0.0.1
+        self.assertFalse(is_direct_loopback_request("192.168.1.50", {}))
+        self.assertFalse(is_direct_loopback_request("127.0.0.1", {"X-Forwarded-For": "203.0.113.5"}))
+        self.assertFalse(is_direct_loopback_request("127.0.0.1", {"X-Real-IP": "203.0.113.5"}))
+
+        self.assertTrue(is_allowed_local_origin(None))
+        self.assertTrue(is_allowed_local_origin("http://127.0.0.1:18765"))
+        self.assertTrue(is_allowed_local_origin("tauri://localhost"))
+        self.assertTrue(is_allowed_local_origin("http://tauri.localhost"))
+        self.assertFalse(is_allowed_local_origin("https://evil.example.com"))
 
 
 if __name__ == "__main__":

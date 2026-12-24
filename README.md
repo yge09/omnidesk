@@ -27,7 +27,7 @@ omnidesk/
 
 ## 快速开始
 
-### 1. 启动被控端（局域网 / Tailscale 直连）
+### 1. 启动被控端（局域网 / Tailscale 直连 — 零参数 UU 风格开箱即用）
 
 ```bash
 cd server
@@ -35,10 +35,11 @@ pip install -r requirements-host.txt
 # 仅使用 JPEG + 文件传输 + 终端（无需编译 aiortc/av）：
 # pip install -r requirements-host-lite.txt
 
-python3 host_agent.py --direct --host 0.0.0.0 --port 8765 --password "YourStrongPassword" --file-root "$HOME"
+# 零参数直接启动：自动生成持久化 9 位设备 ID、高强度易读验证码、探测局域网/Tailscale IP 并输出一键连接口令
+python3 host_agent.py
 ```
 
-浏览器直接访问 `http://<被控端IP>:8765`，或启动 `clients/desktop-pywebview/desktop_client.py` 即可管理多台设备并远程控制。
+你也可以手动指定密码（`--password "..."`）或使用一次性临时验证码（`--temp-password`）。启动后，本机打开客户端的「**远程协助**」页签即可像网易 UU 远程一样实时查看本机设备 ID、刷新验证码、一键暂停/恢复被控以及复制连接口令。
 
 ### 2. 部署公网 VPS 中继
 
