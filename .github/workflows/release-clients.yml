@@ -47,11 +47,11 @@ jobs:
           - label: macos-arm64
             os: macos-15
             rust_targets: ""
-            tauri_args: "--bundles dmg"
+            tauri_args: "--bundles app"
           - label: macos-x64
             os: macos-15-intel
             rust_targets: ""
-            tauri_args: "--bundles dmg"
+            tauri_args: "--bundles app"
           - label: linux-x64
             os: ubuntu-22.04
             rust_targets: ""
@@ -121,12 +121,14 @@ jobs:
             MSI=$(find "$BUNDLE_ROOT" -path "*/bundle/msi/*.msi" | head -n 1)
             [[ -n "$EXE" ]] && cp "$EXE" "release-assets/OmniDesk-windows-x64-setup.exe"
             [[ -n "$MSI" ]] && cp "$MSI" "release-assets/OmniDesk-windows-x64.msi"
-          elif [[ "${{ matrix.label }}" == "macos-arm64" ]]; then
-            DMG=$(find "$BUNDLE_ROOT" -path "*/bundle/dmg/*.dmg" | head -n 1)
-            [[ -n "$DMG" ]] && cp "$DMG" "release-assets/OmniDesk-macos-arm64.dmg"
-          elif [[ "${{ matrix.label }}" == "macos-x64" ]]; then
-            DMG=$(find "$BUNDLE_ROOT" -path "*/bundle/dmg/*.dmg" | head -n 1)
-            [[ -n "$DMG" ]] && cp "$DMG" "release-assets/OmniDesk-macos-x64.dmg"
+          elif [[ "${{ matrix.label }}" == "macos-arm64" || "${{ matrix.label }}" == "macos-x64" ]]; then
+            APP=$(find "$BUNDLE_ROOT" -path "*/bundle/macos/*.app" -maxdepth 6 | head -n 1)
+            if [[ -n "$APP" ]]; then
+              # Properly bind Info.plist (com.omnidesk.client) and seal bundled omnidesk-host for macOS TCC permissions
+              codesign --force --deep --sign - "$APP"
+              codesign -dv --verbose=2 "$APP" 2>&1 || true
+              hdiutil create -volname "OmniDesk" -srcfolder "$APP" -ov -format UDZO "release-assets/OmniDesk-${{ matrix.label }}.dmg"
+            fi
           elif [[ "${{ matrix.label }}" == "linux-x64" ]]; then
             APPIMG=$(find "$BUNDLE_ROOT" -path "*/bundle/appimage/*.AppImage" | head -n 1)
             DEB=$(find "$BUNDLE_ROOT" -path "*/bundle/deb/*.deb" | head -n 1)

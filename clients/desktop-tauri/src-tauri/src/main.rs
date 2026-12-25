@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs;
+use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -200,8 +201,33 @@ fn find_host_executable(app: &AppHandle) -> Option<(PathBuf, Vec<String>)> {
     None
 }
 
+fn request_local_host_shutdown(port: u16) {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) {
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+        let req = format!(
+            "POST /api/local-shutdown HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            port
+        );
+        let _ = stream.write_all(req.as_bytes());
+        let _ = stream.flush();
+    }
+}
+
 fn stop_child_locked(rt: &mut HostRuntime) {
+    // Gracefully shut down PyInstaller worker grandchild via loopback API first
+    request_local_host_shutdown(rt.settings.port);
     if let Some(mut child) = rt.child.take() {
+        #[cfg(target_os = "windows")]
+        {
+            let mut tk = Command::new("taskkill");
+            tk.args(["/F", "/T", "/PID", &child.id().to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW);
+            let _ = tk.status();
+        }
         let _ = child.kill();
         let _ = child.wait();
     }

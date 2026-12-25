@@ -1366,10 +1366,22 @@ def _attach_local_control_routes(app: web.Application, host_cfg: HostRuntimeConf
         )
         return web.json_response({"ok": True, "mac": mac, "message": f"已发送 WOL 唤醒包至 {mac}"})
 
+    async def local_shutdown_handler(request: web.Request) -> web.Response:
+        _require_loopback(request)
+        logger.info("Received loopback shutdown request; exiting host agent cleanly.")
+
+        async def _exit_soon() -> None:
+            await asyncio.sleep(0.15)
+            os._exit(0)
+
+        asyncio.create_task(_exit_soon())
+        return web.json_response({"ok": True})
+
     app.router.add_get("/api/local-host-info", local_info_handler)
     app.router.add_post("/api/local-refresh-password", local_refresh_pwd_handler)
     app.router.add_post("/api/local-toggle-accept", local_toggle_accept_handler)
     app.router.add_post("/api/local-wol", local_wol_handler)
+    app.router.add_post("/api/local-shutdown", local_shutdown_handler)
 
 
 async def _start_loopback_control_sidecar(host_cfg: HostRuntimeConfig, port: int) -> Optional[web.AppRunner]:
