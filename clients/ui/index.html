@@ -2887,6 +2887,26 @@
         if (!silent) showToast("远程会话已断开");
       }
 
+      function openClientWebSocket(wsUrl) {
+        const isPlainRemoteWs = /^ws:\/\/(?!127\.0\.0\.1(?::|\/|$)|localhost(?::|\/|$)|\[::1\])/i.test(wsUrl);
+        const needsLoopbackProxy = isPlainRemoteWs && (location.protocol === "tauri:" || location.protocol === "https:");
+        const buildProxyUrl = () => {
+          const port = Number($("local-host-port-input") && $("local-host-port-input").value) || 8765;
+          return `ws://127.0.0.1:${port}/ws/proxy?target=${encodeURIComponent(wsUrl)}`;
+        };
+        if (needsLoopbackProxy && hasTauriHostBridge()) {
+          return new WebSocket(buildProxyUrl());
+        }
+        try {
+          return new WebSocket(wsUrl);
+        } catch (err) {
+          if (isPlainRemoteWs && hasTauriHostBridge()) {
+            return new WebSocket(buildProxyUrl());
+          }
+          throw err;
+        }
+      }
+
       function startRemoteSession(dev, password, openFilesOnReady = false, isReconnect = false) {
         const ep = parseEndpoint(dev.addr, dev.mode, dev.deviceId);
         if (!ep) { showToast("服务器地址格式无效"); return; }
@@ -2934,7 +2954,7 @@
         $("session-overlay").classList.remove("hidden");
 
         let ws;
-        try { ws = new WebSocket(ep.wsUrl); } catch (err) {
+        try { ws = openClientWebSocket(ep.wsUrl); } catch (err) {
           closeRemoteSession(true, true);
           showToast("无法创建 WebSocket 连接: " + err.message);
           return;
@@ -3061,6 +3081,9 @@
             });
 
             appendTerminalLine("system", `已连接到 ${msg.hostname || "远端主机"} (${msg.platform || ""}) · cwd: ${msg.cwd || "~"}`);
+            if (msg.input_permission === false) {
+              showToast("⚠️ 远端 Mac 尚未授予「辅助功能」权限，目前仅可观看无法点击鼠标，请在 Mac 系统设置 → 隐私与安全性 → 辅助功能 勾选 OmniDesk 后重启", 7000);
+            }
             updateTunnelCliPreview();
             sendSessConfig();
             startStatsLoop();
@@ -3507,7 +3530,11 @@
         hub.parentPath = "";
         $("hub-path-label").textContent = "正在连接 " + ep.host + "...";
 
-        const ws = new WebSocket(ep.wsUrl);
+        let ws;
+        try { ws = openClientWebSocket(ep.wsUrl); } catch (err) {
+          showToast("文件服务连接失败: " + err.message);
+          return;
+        }
         hub.ws = ws;
 
         ws.onopen = () => sendHubWs({ type: "auth", password });
@@ -3956,7 +3983,15 @@
 
         const permWarn = $("local-host-perm-warn");
         if (permWarn) {
-          permWarn.classList.toggle("hidden", localHostInfo.screen_permission !== false);
+          const missing = [];
+          if (localHostInfo.screen_permission === false) missing.push("「录屏与系统录音」（解决黑屏）");
+          if (localHostInfo.input_permission === false) missing.push("「辅助功能」（解决鼠标键盘无法点击）");
+          if (missing.length) {
+            permWarn.textContent = `⚠️ macOS 尚未授予 ${missing.join(" 和 ")} 权限：请打开 系统设置 → 隐私与安全性 勾选 OmniDesk，并按 Cmd + Q 重启。`;
+            permWarn.classList.remove("hidden");
+          } else {
+            permWarn.classList.add("hidden");
+          }
         }
 
         const accepting = localHostInfo.accepting_connections !== false;
@@ -4096,7 +4131,7 @@
         }
       }
 
-      function pollLocalHostUntilReady(maxTries = 20, intervalMs = 1000) {
+      function pollLocalHostUntilReady(maxTries = 45, intervalMs = 1000) {
         if (localHostPollTimer) {
           clearTimeout(localHostPollTimer);
           localHostPollTimer = null;
@@ -5169,7 +5204,7 @@
       if (hasTauriHostBridge()) {
         syncTauriHostStatus().then((st) => {
           if (st && (st.running || st.auto_start || st.port_listening)) {
-            pollLocalHostUntilReady(20, 1000);
+            pollLocalHostUntilReady(45, 1000);
           } else {
             fetchLocalHostInfo(false);
           }

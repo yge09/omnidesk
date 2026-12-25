@@ -145,6 +145,64 @@ def request_macos_screen_permission() -> bool:
         return False
 
 
+def check_macos_accessibility_permission() -> bool:
+    """Return True if macOS Accessibility (mouse/keyboard injection) access is granted."""
+    if platform.system() != "Darwin":
+        return True
+    try:
+        app_svc = ctypes.cdll.LoadLibrary(
+            "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"
+        )
+        fn = getattr(app_svc, "AXIsProcessTrusted", None)
+        if fn is None:
+            return True
+        fn.restype = ctypes.c_bool
+        return bool(fn())
+    except Exception:
+        return True
+
+
+def request_macos_accessibility_permission() -> bool:
+    """Prompt macOS Accessibility permission dialog once if not yet trusted."""
+    if platform.system() != "Darwin":
+        return True
+    if check_macos_accessibility_permission():
+        return True
+    try:
+        cf = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        app_svc = ctypes.cdll.LoadLibrary(
+            "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"
+        )
+        k_prompt = ctypes.c_void_p.in_dll(app_svc, "kAXTrustedCheckOptionPrompt")
+        k_true = ctypes.c_void_p.in_dll(cf, "kCFBooleanTrue")
+
+        cf.CFDictionaryCreate.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.c_long,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        ]
+        cf.CFDictionaryCreate.restype = ctypes.c_void_p
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+
+        keys = (ctypes.c_void_p * 1)(k_prompt)
+        vals = (ctypes.c_void_p * 1)(k_true)
+        opts = cf.CFDictionaryCreate(None, keys, vals, 1, None, None)
+        if not opts:
+            return False
+        try:
+            fn = app_svc.AXIsProcessTrustedWithOptions
+            fn.argtypes = [ctypes.c_void_p]
+            fn.restype = ctypes.c_bool
+            return bool(fn(opts))
+        finally:
+            cf.CFRelease(opts)
+    except Exception:
+        return False
+
+
 def execute_power_action(action: str) -> Tuple[bool, str]:
     """Execute cross-platform OS lock / sleep / reboot / shutdown actions."""
     sys_name = platform.system()
@@ -328,6 +386,7 @@ class HostRuntimeConfig:
             "audio_available": AUDIO_CAPTURE_AVAILABLE,
             "clipboard_available": pyperclip is not None,
             "screen_permission": check_macos_screen_permission(),
+            "input_permission": check_macos_accessibility_permission(),
         }
 
     def print_startup_banner(self) -> None:
@@ -1377,11 +1436,65 @@ def _attach_local_control_routes(app: web.Application, host_cfg: HostRuntimeConf
         asyncio.create_task(_exit_soon())
         return web.json_response({"ok": True})
 
+    async def local_ws_proxy_handler(request: web.Request) -> web.WebSocketResponse:
+        """Loopback-only WebSocket proxy so macOS WKWebView (tauri://) can connect to ws:// relays cleanly."""
+        _require_loopback(request)
+        target = request.query.get("target", "").strip()
+        parsed = urllib.parse.urlparse(target)
+        if parsed.scheme not in ("ws", "wss") or not parsed.netloc:
+            raise web.HTTPBadRequest(text="Invalid target WebSocket URL")
+
+        client_ws = web.WebSocketResponse(max_msg_size=16 * 1024 * 1024, heartbeat=20)
+        await client_ws.prepare(request)
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.ws_connect(
+                    target,
+                    max_msg_size=16 * 1024 * 1024,
+                    heartbeat=20,
+                    timeout=10,
+                ) as upstream_ws:
+                    async def _c2u() -> None:
+                        async for msg in client_ws:
+                            if msg.type == WSMsgType.TEXT:
+                                await upstream_ws.send_str(msg.data)
+                            elif msg.type == WSMsgType.BINARY:
+                                await upstream_ws.send_bytes(msg.data)
+                            elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
+                                break
+
+                    async def _u2c() -> None:
+                        async for msg in upstream_ws:
+                            if msg.type == WSMsgType.TEXT:
+                                await client_ws.send_str(msg.data)
+                            elif msg.type == WSMsgType.BINARY:
+                                await client_ws.send_bytes(msg.data)
+                            elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
+                                break
+
+                    t1 = asyncio.create_task(_c2u())
+                    t2 = asyncio.create_task(_u2c())
+                    done, pending = await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+                    for task in pending:
+                        task.cancel()
+                    for task in done:
+                        try:
+                            task.result()
+                        except Exception:
+                            pass
+        except Exception as exc:
+            logger.warning("Local WS proxy to %s failed: %s", target, exc)
+        finally:
+            if not client_ws.closed:
+                await client_ws.close()
+        return client_ws
+
     app.router.add_get("/api/local-host-info", local_info_handler)
     app.router.add_post("/api/local-refresh-password", local_refresh_pwd_handler)
     app.router.add_post("/api/local-toggle-accept", local_toggle_accept_handler)
     app.router.add_post("/api/local-wol", local_wol_handler)
     app.router.add_post("/api/local-shutdown", local_shutdown_handler)
+    app.router.add_get("/ws/proxy", local_ws_proxy_handler)
 
 
 async def _start_loopback_control_sidecar(host_cfg: HostRuntimeConfig, port: int) -> Optional[web.AppRunner]:
@@ -1569,6 +1682,7 @@ def create_direct_app(
                                 "audio_available": AUDIO_CAPTURE_AVAILABLE,
                                 "terminal_enabled": terminal_enabled,
                                 "clipboard_available": pyperclip is not None,
+                                "input_permission": check_macos_accessibility_permission(),
                                 "http_download_supported": True,
                                 "cwd": str(state.terminal_cwd),
                                 "ice_servers": ice_servers,
@@ -1868,6 +1982,7 @@ async def run_relay_agent(
                                                 "audio_available": AUDIO_CAPTURE_AVAILABLE,
                                                 "terminal_enabled": terminal_enabled,
                                                 "clipboard_available": pyperclip is not None,
+                                                "input_permission": check_macos_accessibility_permission(),
                                                 "http_download_supported": False,
                                                 "cwd": str(st.terminal_cwd),
                                                 "ice_servers": ice_servers,
@@ -1989,11 +2104,17 @@ def main() -> None:
     )
 
     ice_servers = parse_ice_servers(args.stun, args.turn)
-    if platform.system() == "Darwin" and not check_macos_screen_permission():
-        logger.warning(
-            "macOS Screen Recording permission not granted yet; requesting system access..."
-        )
-        request_macos_screen_permission()
+    if platform.system() == "Darwin":
+        if not check_macos_screen_permission():
+            logger.warning(
+                "macOS Screen Recording permission not granted yet; requesting system access..."
+            )
+            request_macos_screen_permission()
+        if not check_macos_accessibility_permission():
+            logger.warning(
+                "macOS Accessibility permission not granted yet; mouse/keyboard control requires Accessibility access!"
+            )
+            request_macos_accessibility_permission()
     capturer = ScreenCapturer()
     controller = InputController(capturer)
     webrtc_mgr = WebRTCSessionManager(capturer, controller, ice_servers)
