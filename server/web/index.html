@@ -1208,6 +1208,7 @@
             独立客户端模式
           </div>
         </div>
+        <button id="sidebar-update-btn" class="theme-toggle-btn" title="检查 OmniDesk 新版本并一键下载更新">🔄 v3.3.0 · 检查更新</button>
         <button id="theme-toggle-btn" class="theme-toggle-btn" title="切换网易 UU 纯净蓝白 / 深色极夜主题">🌙 切换深色极夜</button>
       </div>
     </aside>
@@ -1622,6 +1623,21 @@
             <button id="save-settings-btn" class="btn uu-gradient">保存设置</button>
           </div>
         </div>
+
+        <!-- Software Update Card -->
+        <div class="card settings-card" style="margin-top: 16px;">
+          <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
+            <div>
+              <div style="font-size: 14.5px; font-weight: 700;">软件版本与更新</div>
+              <div id="settings-version-text" style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">当前版本：v3.3.0</div>
+              <div id="settings-update-status" style="font-size: 12px; color: var(--uu-blue); margin-top: 4px;">点击右侧按钮检查 GitHub Releases 最新安装包</div>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+              <button id="settings-check-update-btn" class="btn uu-gradient">检查更新</button>
+              <button id="settings-open-releases-btn" class="btn btn-secondary">前往发布页</button>
+            </div>
+          </div>
+        </div>
       </section>
     </main>
 
@@ -2008,6 +2024,23 @@
         <input id="pwd-modal-remember" type="checkbox" /> 记住此设备密码到本地
       </label>
       <button id="pwd-modal-confirm" class="btn uu-gradient" style="width: 100%; padding: 10px;">连接</button>
+    </div>
+  </div>
+
+  <!-- UPDATE MODAL -->
+  <div id="update-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width: 480px;">
+      <div class="modal-head">
+        <h2 id="update-modal-title">发现新版本</h2>
+        <button id="close-update-modal" class="btn-ghost">稍后再说</button>
+      </div>
+      <div id="update-modal-summary" style="font-size: 13px; font-weight: 600; color: var(--uu-blue); margin-bottom: 8px;"></div>
+      <div id="update-modal-asset" class="mono" style="font-size: 11.5px; color: var(--text-dim); background: var(--bg-input); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; margin-bottom: 10px;"></div>
+      <div id="update-modal-notes" style="font-size: 12px; color: var(--text-dim); max-height: 170px; overflow-y: auto; white-space: pre-wrap; background: var(--bg-card); border: 1px solid var(--border-soft); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px;"></div>
+      <div style="display: flex; gap: 8px;">
+        <button id="update-download-btn" class="btn uu-gradient" style="flex: 1; padding: 10px;">一键下载并打开安装包</button>
+        <button id="update-browser-btn" class="btn btn-secondary" style="padding: 10px 14px;">浏览器下载</button>
+      </div>
     </div>
   </div>
 
@@ -5192,6 +5225,200 @@
         }
       });
 
+      // =========================================================================
+      //  CHECK FOR UPDATES & ONE-CLICK DOWNLOAD / INSTALLER LAUNCH
+      // =========================================================================
+      const APP_FALLBACK_VERSION = "3.3.0";
+      const RELEASES_URL = "https://github.com/yge09/omnidesk/releases";
+      let appMeta = { version: APP_FALLBACK_VERSION, os: "", arch: "", releases_url: RELEASES_URL };
+      let latestUpdateInfo = null;
+      let updateCheckBusy = false;
+      let updateDownloadBusy = false;
+
+      function compareSemverStr(a, b) {
+        const parse = (v) => String(v || "0.0.0").trim().replace(/^[vV]/, "").split("-")[0].split(".").map((n) => parseInt(n, 10) || 0);
+        const pa = parse(a);
+        const pb = parse(b);
+        for (let i = 0; i < 3; i++) {
+          if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+        }
+        return 0;
+      }
+
+      async function openReleasesPage(url) {
+        const target = url || RELEASES_URL;
+        if (hasTauriHostBridge()) {
+          try {
+            await invokeTauri("open_external_url", { url: target });
+            return;
+          } catch (_) {}
+        }
+        window.open(target, "_blank", "noopener,noreferrer");
+      }
+
+      function renderVersionLabels() {
+        const ver = appMeta.version || APP_FALLBACK_VERSION;
+        const cleanPlat = appMeta.os ? ` · ${appMeta.os}${appMeta.arch ? " " + appMeta.arch : ""}` : "";
+        const verEl = $("settings-version-text");
+        if (verEl) verEl.textContent = `当前版本：v${ver}${cleanPlat}`;
+        const sideBtn = $("sidebar-update-btn");
+        if (sideBtn && (!latestUpdateInfo || !latestUpdateInfo.has_update)) {
+          sideBtn.textContent = `🔄 v${ver} · 检查更新`;
+          sideBtn.style.background = "";
+          sideBtn.style.color = "";
+          sideBtn.style.borderColor = "";
+        }
+      }
+
+      function showUpdateModal(info) {
+        if (!info) return;
+        latestUpdateInfo = info;
+        $("update-modal-title").textContent = info.has_update ? `发现新版本 v${info.latest_version}` : `已是最新版本 v${info.current_version}`;
+        $("update-modal-summary").textContent = info.has_update
+          ? `当前版本 v${info.current_version} → 最新版本 v${info.latest_version}`
+          : `当前已安装最新版 v${info.current_version}，无需更新。`;
+
+        const assetBox = $("update-modal-asset");
+        const dlBtn = $("update-download-btn");
+        if (info.download_url && info.asset_name) {
+          const sizeStr = info.asset_size ? ` · ${formatSize(info.asset_size)}` : "";
+          assetBox.textContent = `匹配本机安装包：${info.asset_name}${sizeStr}`;
+          assetBox.classList.remove("hidden");
+          dlBtn.classList.remove("hidden");
+          dlBtn.disabled = false;
+          dlBtn.textContent = hasTauriHostBridge() ? "一键下载并打开安装包" : "立即下载安装包";
+        } else {
+          assetBox.textContent = "未检测到匹配本机架构的直链安装包，请点击「浏览器下载」前往 Releases 页面选择。";
+          assetBox.classList.remove("hidden");
+          dlBtn.classList.add("hidden");
+        }
+
+        $("update-modal-notes").textContent = info.release_notes || "包含最新功能优化与问题修复。";
+        $("update-modal").classList.remove("hidden");
+      }
+
+      async function checkForUpdates(interactive = true) {
+        if (updateCheckBusy) return;
+        updateCheckBusy = true;
+        const stEl = $("settings-update-status");
+        const btn = $("settings-check-update-btn");
+        if (interactive) {
+          if (stEl) stEl.textContent = "正在连接 GitHub Releases 检查最新版本...";
+          if (btn) { btn.disabled = true; btn.textContent = "检查中..."; }
+        }
+        try {
+          let info = null;
+          if (hasTauriHostBridge()) {
+            info = await invokeTauri("check_for_updates");
+          } else {
+            const res = await fetch("https://api.github.com/repos/yge09/omnidesk/releases/latest", {
+              headers: { Accept: "application/vnd.github+json" }
+            });
+            if (!res.ok) throw new Error("HTTP " + res.status);
+            const data = await res.json();
+            const latest = String(data.tag_name || "").replace(/^[vV]/, "");
+            const cur = appMeta.version || APP_FALLBACK_VERSION;
+            const ua = navigator.userAgent || "";
+            const isMac = /Mac/i.test(ua);
+            const isWin = /Win/i.test(ua);
+            const isAndroid = /Android/i.test(ua);
+            const assets = Array.isArray(data.assets) ? data.assets : [];
+            const match = assets.find((a) => {
+              const n = String(a.name || "").toLowerCase();
+              if (isAndroid) return n.endsWith(".apk");
+              if (isMac) return n.includes("macos-arm64") || n.includes("macos");
+              if (isWin) return n.includes("windows-x64-setup.exe") || n.endsWith(".exe");
+              return n.endsWith(".appimage") || n.endsWith(".deb");
+            });
+            info = {
+              current_version: cur,
+              latest_version: latest,
+              has_update: compareSemverStr(latest, cur) > 0,
+              release_url: data.html_url || RELEASES_URL,
+              release_notes: data.body || "",
+              asset_name: match ? match.name : "",
+              download_url: match ? match.browser_download_url : "",
+              asset_size: match ? Number(match.size || 0) : 0
+            };
+          }
+
+          latestUpdateInfo = info;
+          if (info && info.has_update) {
+            const sideBtn = $("sidebar-update-btn");
+            if (sideBtn) {
+              sideBtn.textContent = `✨ 发现新版 v${info.latest_version}`;
+              sideBtn.style.background = "var(--uu-green-dim)";
+              sideBtn.style.color = "var(--uu-blue)";
+              sideBtn.style.borderColor = "rgba(22, 119, 255, 0.35)";
+            }
+            if (stEl) stEl.textContent = `发现新版本 v${info.latest_version}（当前 v${info.current_version}），点击即可一键更新`;
+            if (interactive) {
+              showUpdateModal(info);
+            } else {
+              showToast(`发现新版本 v${info.latest_version}，点击左下角可一键更新`, 4500);
+            }
+          } else if (info) {
+            if (stEl) stEl.textContent = `✅ 当前已是最新版本 v${info.current_version}`;
+            if (interactive) showToast(`当前已是最新版本 v${info.current_version}`);
+          }
+        } catch (err) {
+          const msg = typeof err === "string" ? err : (err && err.message ? err.message : "网络不可达");
+          if (stEl && interactive) stEl.textContent = "检查更新失败：" + msg;
+          if (interactive) showToast("检查更新失败: " + msg, 4500);
+        } finally {
+          updateCheckBusy = false;
+          if (btn) { btn.disabled = false; btn.textContent = "检查更新"; }
+        }
+      }
+
+      $("sidebar-update-btn").addEventListener("click", () => {
+        if (latestUpdateInfo && latestUpdateInfo.has_update) {
+          showUpdateModal(latestUpdateInfo);
+        } else {
+          checkForUpdates(true);
+        }
+      });
+      $("settings-check-update-btn").addEventListener("click", () => checkForUpdates(true));
+      $("settings-open-releases-btn").addEventListener("click", () => openReleasesPage(RELEASES_URL));
+      $("close-update-modal").addEventListener("click", () => $("update-modal").classList.add("hidden"));
+      $("update-modal").addEventListener("click", (e) => {
+        if (e.target === $("update-modal")) $("update-modal").classList.add("hidden");
+      });
+      $("update-browser-btn").addEventListener("click", () => {
+        openReleasesPage((latestUpdateInfo && latestUpdateInfo.release_url) || RELEASES_URL);
+      });
+      $("update-download-btn").addEventListener("click", async () => {
+        if (!latestUpdateInfo || !latestUpdateInfo.download_url || updateDownloadBusy) return;
+        if (!hasTauriHostBridge()) {
+          window.open(latestUpdateInfo.download_url, "_blank", "noopener,noreferrer");
+          return;
+        }
+        updateDownloadBusy = true;
+        const btn = $("update-download-btn");
+        btn.disabled = true;
+        btn.textContent = "正在下载安装包到「下载」目录...";
+        try {
+          const res = await invokeTauri("download_and_open_update", {
+            downloadUrl: latestUpdateInfo.download_url,
+            assetName: latestUpdateInfo.asset_name
+          });
+          showToast(
+            res && res.opened
+              ? `安装包已下载并打开：${latestUpdateInfo.asset_name}（请按提示完成覆盖安装）`
+              : `安装包已下载至：${res && res.saved_path ? res.saved_path : "下载目录"}`,
+            6000
+          );
+          $("update-modal").classList.add("hidden");
+        } catch (err) {
+          const msg = typeof err === "string" ? err : (err && err.message ? err.message : "下载失败");
+          showToast(msg, 5000);
+          btn.disabled = false;
+          btn.textContent = "重试下载（或点右侧浏览器下载）";
+        } finally {
+          updateDownloadBusy = false;
+        }
+      });
+
       if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
         navigator.serviceWorker.register("./sw.js").catch(() => {});
       }
@@ -5202,6 +5429,10 @@
       renderDevices();
       detectSameOriginServer();
       if (hasTauriHostBridge()) {
+        invokeTauri("get_app_meta").then((m) => {
+          if (m && m.version) appMeta = m;
+          renderVersionLabels();
+        }).catch(() => renderVersionLabels());
         syncTauriHostStatus().then((st) => {
           if (st && (st.running || st.auto_start || st.port_listening)) {
             pollLocalHostUntilReady(45, 1000);
@@ -5210,8 +5441,10 @@
           }
         });
       } else {
+        renderVersionLabels();
         fetchLocalHostInfo(false);
       }
+      setTimeout(() => checkForUpdates(false), 3500);
       if (devices.length) probeAllDevices();
     })();
   </script>

@@ -477,6 +477,304 @@ fn proxy_relay_devices(relay_url: String, relay_token: String) -> Result<ProxyHt
     })
 }
 
+const GITHUB_REPO: &str = "yge09/omnidesk";
+const RELEASES_PAGE_URL: &str = "https://github.com/yge09/omnidesk/releases";
+
+#[derive(Debug, Clone, Serialize)]
+struct AppMeta {
+    version: String,
+    os: String,
+    arch: String,
+    repo: String,
+    releases_url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct UpdateCheckResult {
+    current_version: String,
+    latest_version: String,
+    has_update: bool,
+    release_url: String,
+    release_notes: String,
+    asset_name: String,
+    download_url: String,
+    asset_size: u64,
+    os: String,
+    arch: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DownloadUpdateResult {
+    saved_path: String,
+    opened: bool,
+}
+
+fn parse_semver(raw: &str) -> (u32, u32, u32) {
+    let cleaned = raw.trim().trim_start_matches('v').trim_start_matches('V');
+    let main_part = cleaned.split('-').next().unwrap_or(cleaned);
+    let mut parts = main_part.split('.');
+    let major = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    (major, minor, patch)
+}
+
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    parse_semver(latest) > parse_semver(current)
+}
+
+fn preferred_asset_names(os: &str, arch: &str) -> Vec<&'static str> {
+    match (os, arch) {
+        ("macos", "aarch64") => vec![
+            "OmniDesk-macos-arm64.dmg",
+            "OmniDesk-macos-universal.dmg",
+            "OmniDesk-macos-x64.dmg",
+        ],
+        ("macos", _) => vec![
+            "OmniDesk-macos-x64.dmg",
+            "OmniDesk-macos-universal.dmg",
+        ],
+        ("windows", _) => vec![
+            "OmniDesk-windows-x64-setup.exe",
+            "OmniDesk-windows-x64.msi",
+        ],
+        ("linux", _) => vec![
+            "OmniDesk-linux-x64.AppImage",
+            "OmniDesk-linux-x64.deb",
+        ],
+        _ => Vec::new(),
+    }
+}
+
+fn pick_matching_asset(assets: &[serde_json::Value], os: &str, arch: &str) -> (String, String, u64) {
+    let prefs = preferred_asset_names(os, arch);
+    for wanted in prefs {
+        for item in assets {
+            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if name.eq_ignore_ascii_case(wanted) {
+                let url = item
+                    .get("browser_download_url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let size = item.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+                if !url.is_empty() {
+                    return (name.to_string(), url, size);
+                }
+            }
+        }
+    }
+    (String::new(), String::new(), 0)
+}
+
+fn open_path_or_url_os(target: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        return Command::new("open").arg(target).spawn().is_ok();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "start", "", target])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        return cmd.spawn().is_ok();
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        return Command::new("xdg-open").arg(target).spawn().is_ok();
+    }
+}
+
+#[tauri::command]
+fn get_app_meta() -> AppMeta {
+    AppMeta {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        repo: GITHUB_REPO.to_string(),
+        releases_url: RELEASES_PAGE_URL.to_string(),
+    }
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let os = std::env::consts::OS.to_string();
+        let arch = std::env::consts::ARCH.to_string();
+        let api_url = format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO);
+        let curl_bin = if cfg!(target_os = "windows") {
+            "curl.exe"
+        } else {
+            "curl"
+        };
+
+        let mut cmd = Command::new(curl_bin);
+        cmd.args([
+            "-fsSL",
+            "--max-time",
+            "12",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: OmniDesk-Updater",
+            &api_url,
+        ]);
+        #[cfg(target_os = "windows")]
+        {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let output = cmd
+            .output()
+            .map_err(|e| format!("无法调用系统网络工具检查更新: {}", e))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if stderr.is_empty() {
+                "连接 GitHub Releases 失败，请稍后重试或手动前往 Releases 页面".to_string()
+            } else {
+                format!("检查更新失败: {}", stderr)
+            });
+        }
+
+        let parsed: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| format!("解析更新信息失败: {}", e))?;
+        let tag = parsed
+            .get("tag_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if tag.is_empty() {
+            return Err("未在 GitHub Releases 找到已发布版本".to_string());
+        }
+        let latest_clean = tag.trim_start_matches('v').trim_start_matches('V').to_string();
+        let release_url = parsed
+            .get("html_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or(RELEASES_PAGE_URL)
+            .to_string();
+        let release_notes = parsed
+            .get("body")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let assets = parsed
+            .get("assets")
+            .and_then(|v| v.as_array())
+            .map(|a| a.as_slice())
+            .unwrap_or(&[]);
+        let (asset_name, download_url, asset_size) = pick_matching_asset(assets, &os, &arch);
+
+        Ok(UpdateCheckResult {
+            has_update: is_newer_version(&latest_clean, &current),
+            current_version: current,
+            latest_version: latest_clean,
+            release_url,
+            release_notes,
+            asset_name,
+            download_url,
+            asset_size,
+            os,
+            arch,
+        })
+    })
+    .await
+    .map_err(|e| format!("检查更新任务异常: {}", e))?
+}
+
+#[tauri::command]
+async fn download_and_open_update(
+    app: AppHandle,
+    download_url: String,
+    asset_name: String,
+) -> Result<DownloadUpdateResult, String> {
+    let url = download_url.trim().to_string();
+    let allowed_prefix = format!("https://github.com/{}/releases/download/", GITHUB_REPO);
+    if !url.starts_with(&allowed_prefix) {
+        return Err("仅允许从官方 GitHub Releases 下载安装包".to_string());
+    }
+
+    let safe_name: String = asset_name
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    if safe_name.is_empty() || safe_name.contains("..") {
+        return Err("安装包文件名无效".to_string());
+    }
+
+    let downloads_dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir().map(|h| h.join("Downloads")))
+        .unwrap_or_else(|_| std::env::temp_dir());
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = fs::create_dir_all(&downloads_dir);
+        let dest = downloads_dir.join(&safe_name);
+        let dest_str = dest.to_string_lossy().to_string();
+        let curl_bin = if cfg!(target_os = "windows") {
+            "curl.exe"
+        } else {
+            "curl"
+        };
+
+        let mut cmd = Command::new(curl_bin);
+        cmd.args([
+            "-fSL",
+            "--max-time",
+            "300",
+            "-o",
+            &dest_str,
+            &url,
+        ]);
+        #[cfg(target_os = "windows")]
+        {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let output = cmd
+            .output()
+            .map_err(|e| format!("无法启动下载器: {}", e))?;
+        if !output.status.success() {
+            let _ = fs::remove_file(&dest);
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if stderr.is_empty() {
+                "下载安装包失败，请改用浏览器手动下载".to_string()
+            } else {
+                format!("下载安装包失败: {}", stderr)
+            });
+        }
+
+        let opened = if cfg!(target_os = "linux") {
+            open_path_or_url_os(&downloads_dir.to_string_lossy())
+        } else {
+            open_path_or_url_os(&dest_str)
+        };
+
+        Ok(DownloadUpdateResult {
+            saved_path: dest_str,
+            opened,
+        })
+    })
+    .await
+    .map_err(|e| format!("下载更新任务异常: {}", e))?
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<bool, String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://github.com/yge09/omnidesk") {
+        return Err("仅允许打开官方项目地址".to_string());
+    }
+    Ok(open_path_or_url_os(trimmed))
+}
+
 #[tauri::command]
 fn stop_bundled_host(state: State<'_, HostManager>) -> BundledHostStatus {
     let mut rt = state.inner.lock().unwrap();
@@ -507,7 +805,11 @@ fn main() {
             get_bundled_host_status,
             configure_bundled_host,
             stop_bundled_host,
-            proxy_relay_devices
+            proxy_relay_devices,
+            get_app_meta,
+            check_for_updates,
+            download_and_open_update,
+            open_external_url
         ])
         .build(tauri::generate_context!())
         .expect("error while building OmniDesk UU desktop client");
