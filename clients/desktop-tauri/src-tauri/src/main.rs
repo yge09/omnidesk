@@ -1,7 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs;
+#[cfg(target_os = "macos")]
+use std::io::Read;
 use std::io::Write;
+#[cfg(target_os = "macos")]
+use std::net::TcpListener;
 use std::net::{SocketAddr, TcpStream};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -12,7 +16,9 @@ use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -25,6 +31,7 @@ struct HostSettings {
     relay_url: String,
     relay_token: String,
     port: u16,
+    minimize_to_tray: bool,
 }
 
 impl Default for HostSettings {
@@ -35,6 +42,7 @@ impl Default for HostSettings {
             relay_url: String::new(),
             relay_token: String::new(),
             port: 8765,
+            minimize_to_tray: true,
         }
     }
 }
@@ -387,12 +395,14 @@ fn configure_bundled_host(
         relay_token.trim().to_string()
     };
 
+    let keep_tray = rt.settings.minimize_to_tray;
     rt.settings = HostSettings {
         auto_start,
         mode: clean_mode,
         relay_url: clean_url,
         relay_token: final_token,
         port: clean_port,
+        minimize_to_tray: keep_tray,
     };
     save_settings(&app, &rt.settings);
     spawn_host_locked(&app, &mut rt, true);
@@ -775,6 +785,249 @@ fn open_external_url(url: String) -> Result<bool, String> {
     Ok(open_path_or_url_os(trimmed))
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct DesktopPrefs {
+    launch_at_login: bool,
+    minimize_to_tray: bool,
+}
+
+#[cfg(target_os = "macos")]
+fn launch_agent_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .home_dir()
+        .ok()
+        .map(|h| h.join("Library").join("LaunchAgents").join("com.omnidesk.client.plist"))
+}
+
+fn is_launch_at_login_enabled(app: &AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        return launch_agent_path(app).map(|p| p.is_file()).unwrap_or(false);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = app;
+        let mut cmd = Command::new("reg");
+        cmd.args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+            "/v",
+            "OmniDesk",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
+        return cmd.status().map(|s| s.success()).unwrap_or(false);
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        return app
+            .path()
+            .home_dir()
+            .ok()
+            .map(|h| h.join(".config").join("autostart").join("omnidesk.desktop").is_file())
+            .unwrap_or(false);
+    }
+}
+
+fn apply_launch_at_login(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    let exe_path = std::env::current_exe().map_err(|e| format!("无法获取程序路径: {}", e))?;
+    let exe_str = exe_path.to_string_lossy().to_string();
+
+    #[cfg(target_os = "macos")]
+    {
+        let plist_path = launch_agent_path(app).ok_or_else(|| "无法定位 LaunchAgents 目录".to_string())?;
+        if !enabled {
+            if plist_path.exists() {
+                fs::remove_file(&plist_path).map_err(|e| format!("移除开机自启失败: {}", e))?;
+            }
+            return Ok(());
+        }
+        if let Some(parent) = plist_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let target_exe = if PathBuf::from("/Applications/OmniDesk.app/Contents/MacOS/omnidesk-uu-desktop").is_file() {
+            "/Applications/OmniDesk.app/Contents/MacOS/omnidesk-uu-desktop".to_string()
+        } else {
+            exe_str
+        };
+        let plist = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n<dict>\n\
+  <key>Label</key><string>com.omnidesk.client</string>\n\
+  <key>ProgramArguments</key><array><string>{}</string></array>\n\
+  <key>RunAtLoad</key><true/>\n\
+  <key>KeepAlive</key><false/>\n\
+</dict>\n</plist>\n",
+            target_exe
+        );
+        fs::write(&plist_path, plist).map_err(|e| format!("写入开机自启配置失败: {}", e))?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = app;
+        let mut cmd = Command::new("reg");
+        if enabled {
+            let quoted = format!("\"{}\"", exe_str);
+            cmd.args([
+                "add",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "OmniDesk",
+                "/t",
+                "REG_SZ",
+                "/d",
+                &quoted,
+                "/f",
+            ]);
+        } else {
+            cmd.args([
+                "delete",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "OmniDesk",
+                "/f",
+            ]);
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        let status = cmd.status().map_err(|e| format!("修改开机启动项失败: {}", e))?;
+        if enabled && !status.success() {
+            return Err("写入 Windows 开机自启注册表失败".to_string());
+        }
+        return Ok(());
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let home = app.path().home_dir().map_err(|e| format!("无法获取主目录: {}", e))?;
+        let desktop_file = home.join(".config").join("autostart").join("omnidesk.desktop");
+        if !enabled {
+            if desktop_file.exists() {
+                fs::remove_file(&desktop_file).map_err(|e| format!("移除开机自启失败: {}", e))?;
+            }
+            return Ok(());
+        }
+        if let Some(parent) = desktop_file.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let body = format!(
+            "[Desktop Entry]\nType=Application\nName=OmniDesk\nExec={}\nX-GNOME-Autostart-enabled=true\n",
+            exe_str
+        );
+        fs::write(&desktop_file, body).map_err(|e| format!("写入自启文件失败: {}", e))?;
+        return Ok(());
+    }
+}
+
+#[tauri::command]
+fn get_desktop_prefs(app: AppHandle, state: State<'_, HostManager>) -> DesktopPrefs {
+    let rt = state.inner.lock().unwrap();
+    DesktopPrefs {
+        launch_at_login: is_launch_at_login_enabled(&app),
+        minimize_to_tray: rt.settings.minimize_to_tray,
+    }
+}
+
+#[tauri::command]
+fn set_desktop_prefs(
+    app: AppHandle,
+    state: State<'_, HostManager>,
+    launch_at_login: bool,
+    minimize_to_tray: bool,
+) -> Result<DesktopPrefs, String> {
+    apply_launch_at_login(&app, launch_at_login)?;
+    let mut rt = state.inner.lock().unwrap();
+    rt.settings.minimize_to_tray = minimize_to_tray;
+    save_settings(&app, &rt.settings);
+    Ok(DesktopPrefs {
+        launch_at_login: is_launch_at_login_enabled(&app),
+        minimize_to_tray: rt.settings.minimize_to_tray,
+    })
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    if let Some(state) = app.try_state::<HostManager>() {
+        if let Ok(mut rt) = state.inner.lock() {
+            stop_child_locked(&mut rt);
+        }
+    }
+    app.exit(0);
+}
+
+#[cfg(target_os = "macos")]
+const EMBEDDED_INDEX_HTML: &[u8] = include_bytes!("../../../ui/index.html");
+#[cfg(target_os = "macos")]
+const EMBEDDED_ICON_SVG: &[u8] = include_bytes!("../../../ui/icon.svg");
+#[cfg(target_os = "macos")]
+const EMBEDDED_MANIFEST_JSON: &[u8] = include_bytes!("../../../ui/manifest.json");
+#[cfg(target_os = "macos")]
+const EMBEDDED_SW_JS: &[u8] = include_bytes!("../../../ui/sw.js");
+
+/// Serve UI over http://127.0.0.1 on macOS so WKWebView treats the origin as a Secure Context
+/// and natively enables WebRTC (RTCPeerConnection) + plain ws:// / http:// connections!
+#[cfg(target_os = "macos")]
+fn start_macos_loopback_ui_server() -> Option<u16> {
+    let listener = TcpListener::bind(("127.0.0.1", 18766))
+        .or_else(|_| TcpListener::bind(("127.0.0.1", 0)))
+        .ok()?;
+    let port = listener.local_addr().ok()?.port();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            thread::spawn(move || {
+                let mut stream = stream;
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 2048];
+                let n = match stream.read(&mut buf) {
+                    Ok(n) if n > 0 => n,
+                    _ => return,
+                };
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let raw_path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let path = raw_path.split('?').next().unwrap_or("/");
+                let (content_type, body): (&str, &[u8]) = match path {
+                    "/" | "/index.html" => ("text/html; charset=utf-8", EMBEDDED_INDEX_HTML),
+                    "/icon.svg" => ("image/svg+xml", EMBEDDED_ICON_SVG),
+                    "/manifest.json" => ("application/manifest+json; charset=utf-8", EMBEDDED_MANIFEST_JSON),
+                    "/sw.js" => ("application/javascript; charset=utf-8", EMBEDDED_SW_JS),
+                    _ => {
+                        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        return;
+                    }
+                };
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    content_type,
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(body);
+                let _ = stream.flush();
+            });
+        }
+    });
+    Some(port)
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
 #[tauri::command]
 fn stop_bundled_host(state: State<'_, HostManager>) -> BundledHostStatus {
     let mut rt = state.inner.lock().unwrap();
@@ -799,7 +1052,68 @@ fn main() {
                 }
             }
             app.manage(manager);
+
+            // Unlock native WebRTC in macOS WKWebView via loopback Secure Context
+            #[cfg(target_os = "macos")]
+            if let Some(ui_port) = start_macos_loopback_ui_server() {
+                if let Some(win) = app.get_webview_window("main") {
+                    if let Ok(url) = format!("http://127.0.0.1:{}/", ui_port).parse::<tauri::Url>() {
+                        let _ = win.navigate(url);
+                    }
+                }
+            }
+
+            // System Tray / Menu Bar for 24/7 background unattended access
+            if let (Ok(show_item), Ok(quit_item)) = (
+                MenuItem::with_id(app, "show", "显示 OmniDesk 主窗口", true, None::<&str>),
+                MenuItem::with_id(app, "quit", "完全退出 OmniDesk", true, None::<&str>),
+            ) {
+                if let Ok(menu) = Menu::with_items(app, &[&show_item, &quit_item]) {
+                    let mut builder = TrayIconBuilder::new()
+                        .menu(&menu)
+                        .tooltip("OmniDesk 远程控制 (后台运行中)")
+                        .on_menu_event(|app_handle, event| match event.id.as_ref() {
+                            "show" => show_main_window(app_handle),
+                            "quit" => {
+                                if let Some(state) = app_handle.try_state::<HostManager>() {
+                                    if let Ok(mut rt) = state.inner.lock() {
+                                        stop_child_locked(&mut rt);
+                                    }
+                                }
+                                app_handle.exit(0);
+                            }
+                            _ => {}
+                        })
+                        .on_tray_icon_event(|tray, event| {
+                            if let TrayIconEvent::Click {
+                                button: MouseButton::Left,
+                                button_state: MouseButtonState::Up,
+                                ..
+                            } = event
+                            {
+                                show_main_window(tray.app_handle());
+                            }
+                        });
+                    if let Some(icon) = app.default_window_icon() {
+                        builder = builder.icon(icon.clone());
+                    }
+                    let _ = builder.build(app);
+                }
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let keep_in_tray = window
+                    .app_handle()
+                    .try_state::<HostManager>()
+                    .and_then(|s| s.inner.lock().ok().map(|rt| rt.settings.minimize_to_tray))
+                    .unwrap_or(false);
+                if keep_in_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_bundled_host_status,
@@ -809,18 +1123,29 @@ fn main() {
             get_app_meta,
             check_for_updates,
             download_and_open_update,
-            open_external_url
+            open_external_url,
+            get_desktop_prefs,
+            set_desktop_prefs,
+            quit_app
         ])
         .build(tauri::generate_context!())
         .expect("error while building OmniDesk UU desktop client");
 
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app_handle, event| match event {
+        RunEvent::Exit => {
             if let Some(state) = app_handle.try_state::<HostManager>() {
                 if let Ok(mut rt) = state.inner.lock() {
                     stop_child_locked(&mut rt);
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => {
+            show_main_window(app_handle);
+        }
+        _ => {}
     });
 }

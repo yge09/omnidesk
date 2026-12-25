@@ -50,6 +50,32 @@ except Exception:
     AUDIO_CAPTURE_AVAILABLE = False
 
 
+def detect_hw_h264_encoder() -> str:
+    """Detect available hardware H.264 encoder in PyAV/FFmpeg (VideoToolbox / NVENC / QSV / AMF)."""
+    if not WEBRTC_AVAILABLE:
+        return "none"
+    try:
+        import av as _av
+
+        for name, label in (
+            ("h264_videotoolbox", "Apple VideoToolbox"),
+            ("h264_nvenc", "NVIDIA NVENC"),
+            ("h264_qsv", "Intel QuickSync"),
+            ("h264_amf", "AMD AMF"),
+        ):
+            try:
+                _av.codec.Codec(name, "w")
+                return label
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return "Software H.264/VP8"
+
+
+HW_ENCODER_NAME = detect_hw_h264_encoder()
+
+
 def inject_sdp_bitrate(sdp: str, bitrate_kbps: int) -> str:
     """Inject b=AS / x-google-max-bitrate hints into video media section for 2K/4K 144Hz quality."""
     if not sdp or bitrate_kbps <= 0:
@@ -322,6 +348,46 @@ class WebRTCSessionManager:
                     self.input_controller.handle_event(payload)
                 except Exception as exc:
                     logger.debug("DataChannel event error: %s", exc)
+
+        @pc.on("track")
+        def on_remote_track(track: Any) -> None:
+            """Play incoming remote microphone audio track from controller on host speaker."""
+            if getattr(track, "kind", "") != "audio" or sd is None or np is None:
+                return
+            logger.info("WebRTC [%s] Remote microphone audio track attached", client_id)
+
+            async def _consume_mic() -> None:
+                out_stream = None
+                try:
+                    out_stream = sd.OutputStream(
+                        samplerate=AUDIO_SAMPLE_RATE,
+                        channels=1,
+                        dtype="int16",
+                    )
+                    out_stream.start()
+                    while True:
+                        frame = await track.recv()
+                        arr = frame.to_ndarray()
+                        if arr.ndim == 2:
+                            arr = arr.mean(axis=0) if arr.shape[0] <= 2 else arr[:, 0]
+                        if arr.dtype != np.int16:
+                            if np.issubdtype(arr.dtype, np.floating):
+                                arr = np.clip(arr, -1.0, 1.0)
+                                arr = (arr * 32767.0).astype(np.int16)
+                            else:
+                                arr = arr.astype(np.int16)
+                        out_stream.write(arr.reshape(-1, 1))
+                except Exception:
+                    pass
+                finally:
+                    if out_stream is not None:
+                        try:
+                            out_stream.stop()
+                            out_stream.close()
+                        except Exception:
+                            pass
+
+            asyncio.create_task(_consume_mic())
 
         # Attach high-refresh video track (up to 4K 144Hz)
         video_track = ScreenVideoStreamTrack(self.capturer, get_config)

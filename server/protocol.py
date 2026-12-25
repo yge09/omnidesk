@@ -258,8 +258,99 @@ def load_or_create_host_credentials(
         "device_id_formatted": format_device_id(device_id),
         "password": password,
         "password_source": password_source,
+        "password_policy": normalize_password_policy(str(stored.get("password_policy", "manual"))),
+        "password_updated_at": float(stored.get("password_updated_at", time.time())),
         "config_path": str(path),
     }
+
+
+PASSWORD_ROTATION_POLICIES = ("manual", "on_disconnect", "12h", "24h")
+LAN_DISCOVERY_PORT = 8766
+LAN_DISCOVERY_MAGIC = b"OMNIDESK_DISCOVER_V1"
+
+
+def normalize_password_policy(policy: str) -> str:
+    val = (policy or "manual").strip().lower()
+    return val if val in PASSWORD_ROTATION_POLICIES else "manual"
+
+
+def should_rotate_password(policy: str, updated_at: float, now: Optional[float] = None) -> bool:
+    norm = normalize_password_policy(policy)
+    cur = time.time() if now is None else float(now)
+    if norm == "12h":
+        return (cur - float(updated_at)) >= 12 * 3600
+    if norm == "24h":
+        return (cur - float(updated_at)) >= 24 * 3600
+    return False
+
+
+def build_lan_announce_payload(meta: Mapping[str, Any]) -> bytes:
+    """Serialize safe LAN discovery response (never contains passwords or tokens)."""
+    body = {
+        "magic": "OMNIDESK_HOST_V1",
+        "device_id": str(meta.get("device_id", "")),
+        "device_id_formatted": str(meta.get("device_id_formatted", "")),
+        "hostname": str(meta.get("hostname", "")),
+        "platform": str(meta.get("platform", "")),
+        "port": int(meta.get("port", 8765)),
+        "mac": str(meta.get("mac", "")),
+        "webrtc_available": bool(meta.get("webrtc_available", False)),
+        "max_fps": int(meta.get("max_fps", MAX_FPS)),
+    }
+    return json.dumps(body, ensure_ascii=False).encode("utf-8")
+
+
+def parse_lan_announce_payload(data: bytes, sender_ip: str) -> Optional[Dict[str, Any]]:
+    try:
+        obj = json.loads(data.decode("utf-8"))
+        if not isinstance(obj, dict) or obj.get("magic") != "OMNIDESK_HOST_V1":
+            return None
+        port = max(1, min(65535, int(obj.get("port", 8765))))
+        return {
+            "ip": sender_ip,
+            "addr": f"http://{sender_ip}:{port}",
+            "port": port,
+            "device_id": str(obj.get("device_id", "")),
+            "device_id_formatted": str(obj.get("device_id_formatted", "")),
+            "hostname": str(obj.get("hostname", sender_ip)),
+            "platform": str(obj.get("platform", "Unknown")),
+            "mac": str(obj.get("mac", "")),
+            "webrtc_available": bool(obj.get("webrtc_available", False)),
+            "max_fps": int(obj.get("max_fps", MAX_FPS)),
+        }
+    except Exception:
+        return None
+
+
+def discover_lan_hosts(timeout: float = 1.2, port: int = LAN_DISCOVERY_PORT) -> List[Dict[str, Any]]:
+    """Broadcast UDP discovery probe on local LAN and collect responding OmniDesk hosts."""
+    found: Dict[str, Dict[str, Any]] = {}
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.settimeout(0.25)
+        for target in ("255.255.255.255", "127.0.0.1"):
+            try:
+                sock.sendto(LAN_DISCOVERY_MAGIC, (target, int(port)))
+            except OSError:
+                pass
+        deadline = time.monotonic() + max(0.3, min(3.0, float(timeout)))
+        while time.monotonic() < deadline:
+            try:
+                data, (sender_ip, _) = sock.recvfrom(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            parsed = parse_lan_announce_payload(data, sender_ip)
+            if parsed:
+                key = parsed["device_id"] or parsed["addr"]
+                # Prefer non-loopback IP if host replied on both 127.0.0.1 and LAN IP
+                if key not in found or found[key]["ip"] == "127.0.0.1":
+                    found[key] = parsed
+    finally:
+        sock.close()
+    return list(found.values())
 
 
 def _collect_ipv4_candidates() -> List[str]:

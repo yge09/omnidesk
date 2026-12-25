@@ -13,6 +13,7 @@ from protocol import (
     AuthRateLimiter,
     QUALITY_PRESETS,
     build_connect_code,
+    build_lan_announce_payload,
     build_wol_magic_packet,
     clamp_stream_config,
     compute_adaptive_quality,
@@ -25,14 +26,17 @@ from protocol import (
     is_direct_loopback_request,
     load_or_create_host_credentials,
     normalize_mac_address,
+    normalize_password_policy,
     parse_ice_servers,
+    parse_lan_announce_payload,
     relay_ws_to_http_base,
     resolve_quality_preset,
     resolve_safe_path,
+    should_rotate_password,
     verify_password,
     verify_relay_token,
 )
-from webrtc_engine import inject_sdp_bitrate
+from webrtc_engine import detect_hw_h264_encoder, inject_sdp_bitrate
 
 
 class TestOmniDeskV2(unittest.TestCase):
@@ -348,6 +352,45 @@ class TestOmniDeskV2(unittest.TestCase):
         self.assertTrue(is_allowed_local_origin("tauri://localhost"))
         self.assertTrue(is_allowed_local_origin("http://tauri.localhost"))
         self.assertFalse(is_allowed_local_origin("https://evil.example.com"))
+
+    def test_v4_password_policy_lan_discovery_and_hw_encoder(self) -> None:
+        self.assertEqual(normalize_password_policy("on_disconnect"), "on_disconnect")
+        self.assertEqual(normalize_password_policy("12h"), "12h")
+        self.assertEqual(normalize_password_policy("24h"), "24h")
+        self.assertEqual(normalize_password_policy("invalid"), "manual")
+
+        self.assertFalse(should_rotate_password("manual", 0.0, now=100000.0))
+        self.assertFalse(should_rotate_password("on_disconnect", 0.0, now=100000.0))
+        self.assertFalse(should_rotate_password("12h", 1000.0, now=1000.0 + 3600.0))
+        self.assertTrue(should_rotate_password("12h", 1000.0, now=1000.0 + 12 * 3600.0 + 1.0))
+        self.assertFalse(should_rotate_password("24h", 1000.0, now=1000.0 + 12 * 3600.0))
+        self.assertTrue(should_rotate_password("24h", 1000.0, now=1000.0 + 24 * 3600.0 + 1.0))
+
+        raw = build_lan_announce_payload(
+            {
+                "device_id": "842910356",
+                "device_id_formatted": "842 910 356",
+                "hostname": "studio-mac",
+                "platform": "Darwin",
+                "port": 8765,
+                "mac": "AA:BB:CC:DD:EE:FF",
+                "password": "SHOULD-NEVER-LEAK",
+                "webrtc_available": True,
+                "max_fps": 144,
+            }
+        )
+        self.assertNotIn(b"SHOULD-NEVER-LEAK", raw)
+        parsed = parse_lan_announce_payload(raw, "192.168.1.88")
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["addr"], "http://192.168.1.88:8765")
+        self.assertEqual(parsed["device_id"], "842910356")
+        self.assertEqual(parsed["hostname"], "studio-mac")
+        self.assertIsNone(parse_lan_announce_payload(b"not-json", "192.168.1.88"))
+
+        enc = detect_hw_h264_encoder()
+        self.assertIsInstance(enc, str)
+        self.assertTrue(len(enc) > 0)
 
 
 if __name__ == "__main__":

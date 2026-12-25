@@ -46,12 +46,15 @@ from protocol import (
     DEFAULT_QUALITY,
     DEFAULT_SCALE,
     DEFAULT_STUN_URL,
+    LAN_DISCOVERY_MAGIC,
+    LAN_DISCOVERY_PORT,
     MAX_CLIPBOARD_CHARS,
     MAX_FPS,
     MAX_TERMINAL_OUTPUT_BYTES,
     QUALITY_PRESETS,
     TERMINAL_TIMEOUT_SECONDS,
     build_connect_code,
+    build_lan_announce_payload,
     clamp_bitrate_kbps,
     clamp_max_height,
     clamp_stream_config,
@@ -59,19 +62,22 @@ from protocol import (
     default_host_config_path,
     detect_primary_mac,
     discover_host_addresses,
+    discover_lan_hosts,
     extract_client_ip,
     format_device_id,
     generate_access_password,
     is_allowed_local_origin,
     is_direct_loopback_request,
     load_or_create_host_credentials,
+    normalize_password_policy,
     parse_ice_servers,
     relay_ws_to_http_base,
     resolve_quality_preset,
     send_wol_magic_packet,
+    should_rotate_password,
     verify_password,
 )
-from webrtc_engine import AUDIO_CAPTURE_AVAILABLE, WEBRTC_AVAILABLE, WebRTCSessionManager
+from webrtc_engine import AUDIO_CAPTURE_AVAILABLE, HW_ENCODER_NAME, WEBRTC_AVAILABLE, WebRTCSessionManager
 
 logging.basicConfig(
     level=logging.INFO,
@@ -279,8 +285,85 @@ def set_host_speaker_mute(muted: bool) -> Tuple[bool, str]:
         return False, f"静音设置失败: {exc}"
 
 
+class PrivacyCurtainManager:
+    """Cross-platform software privacy curtain (topmost dark overlay during remote session)."""
+
+    def __init__(self) -> None:
+        self._proc: Optional[subprocess.Popen[Any]] = None
+        self._lock = threading.Lock()
+
+    def set_enabled(self, enabled: bool, text: str = "OmniDesk 隐私防窥保护中") -> Tuple[bool, str]:
+        with self._lock:
+            if not enabled:
+                self._stop_locked()
+                return True, "已关闭隐私防窥遮罩"
+            if self._proc is not None and self._proc.poll() is None:
+                return True, "隐私防窥遮罩已处于开启状态"
+            safe_txt = (text or "OmniDesk 隐私防窥保护中").replace('"', "").replace("'", "")[:60]
+            sys_name = platform.system()
+            try:
+                if sys_name == "Windows":
+                    ps = (
+                        "Add-Type -AssemblyName System.Windows.Forms; "
+                        "Add-Type -AssemblyName System.Drawing; "
+                        "$f = New-Object System.Windows.Forms.Form; "
+                        "$f.FormBorderStyle = 'None'; "
+                        "$f.WindowState = 'Maximized'; "
+                        "$f.TopMost = $true; "
+                        "$f.BackColor = [System.Drawing.Color]::FromArgb(8,12,22); "
+                        "$lbl = New-Object System.Windows.Forms.Label; "
+                        f"$lbl.Text = '{safe_txt}'; "
+                        "$lbl.ForeColor = [System.Drawing.Color]::FromArgb(148,163,184); "
+                        "$lbl.Font = New-Object System.Drawing.Font('Microsoft YaHei', 20); "
+                        "$lbl.Dock = 'Fill'; $lbl.TextAlign = 'MiddleCenter'; "
+                        "$f.Controls.Add($lbl); [void]$f.ShowDialog()"
+                    )
+                    self._proc = subprocess.Popen(
+                        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    return True, "已开启被控端隐私防窥遮罩"
+                py_code = (
+                    "import tkinter as tk; "
+                    "r = tk.Tk(); r.attributes('-fullscreen', True); r.attributes('-topmost', True); "
+                    "r.configure(bg='#080c16'); "
+                    f"tk.Label(r, text='{safe_txt}', fg='#94a3b8', bg='#080c16', font=('Helvetica', 24)).pack(expand=True); "
+                    "r.mainloop()"
+                )
+                py_bin = shutil.which("python3") or sys.executable
+                self._proc = subprocess.Popen(
+                    [py_bin, "-c", py_code],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return True, "已开启被控端隐私防窥遮罩"
+            except Exception as exc:
+                self._proc = None
+                return False, f"开启防窥遮罩失败: {exc}"
+
+    def _stop_locked(self) -> None:
+        if self._proc is not None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=2)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+            self._proc = None
+
+    def close(self) -> None:
+        with self._lock:
+            self._stop_locked()
+
+
+_PRIVACY_CURTAIN = PrivacyCurtainManager()
+
+
 class HostRuntimeConfig:
-    """Mutable runtime host identity, live password, and UU-style connection info."""
+    """Mutable runtime host identity, live password, rotation policy, and UU-style connection info."""
 
     def __init__(
         self,
@@ -291,11 +374,15 @@ class HostRuntimeConfig:
         port: int,
         relay_ws_url: str = "",
         config_path: Optional[Path] = None,
+        password_policy: str = "manual",
+        password_updated_at: Optional[float] = None,
     ) -> None:
         self.mode = mode
         self.device_id = device_id
         self.password = password
         self.password_source = password_source
+        self.password_policy = normalize_password_policy(password_policy)
+        self.password_updated_at = float(password_updated_at if password_updated_at is not None else time.time())
         self.port = port
         self.relay_ws_url = relay_ws_url
         self.relay_http_base = relay_ws_to_http_base(relay_ws_url) if relay_ws_url else ""
@@ -310,28 +397,61 @@ class HostRuntimeConfig:
             self.relay_connected = bool(connected)
             self.relay_error = str(error or "")
 
+    def _persist_config_fields(self, updates: Dict[str, Any]) -> None:
+        try:
+            stored: Dict[str, Any] = {}
+            if self.config_path.exists():
+                stored = json.loads(self.config_path.read_text(encoding="utf-8"))
+            stored["device_id"] = self.device_id
+            stored.update(updates)
+            self.config_path.parent.mkdir(parents=True, exist_ok=True)
+            self.config_path.write_text(json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8")
+            try:
+                os.chmod(self.config_path, 0o600)
+            except OSError:
+                pass
+        except Exception as exc:
+            logger.warning("Could not persist host config: %s", exc)
+
     def refresh_password(self, persist: bool = False) -> str:
         new_pwd = generate_access_password(groups=2, group_len=4)
+        now = time.time()
         with self._lock:
             self.password = new_pwd
             self.password_source = "saved" if persist else "temporary"
+            self.password_updated_at = now
         if persist:
-            try:
-                stored: Dict[str, Any] = {}
-                if self.config_path.exists():
-                    stored = json.loads(self.config_path.read_text(encoding="utf-8"))
-                stored["device_id"] = self.device_id
-                stored["password"] = new_pwd
-                self.config_path.parent.mkdir(parents=True, exist_ok=True)
-                self.config_path.write_text(json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8")
-                try:
-                    os.chmod(self.config_path, 0o600)
-                except OSError:
-                    pass
-            except Exception as exc:
-                logger.warning("Could not persist refreshed password: %s", exc)
+            self._persist_config_fields({"password": new_pwd, "password_updated_at": now})
         logger.info("Access password refreshed (mode: %s)", self.password_source)
         return new_pwd
+
+    def set_password_policy(self, policy: str) -> str:
+        norm = normalize_password_policy(policy)
+        with self._lock:
+            self.password_policy = norm
+            updated_at = self.password_updated_at
+        self._persist_config_fields({"password_policy": norm, "password_updated_at": updated_at})
+        logger.info("Password rotation policy updated to: %s", norm)
+        return norm
+
+    def maybe_rotate_if_due(self) -> bool:
+        with self._lock:
+            pol = self.password_policy
+            ts = self.password_updated_at
+            src = self.password_source
+        if src == "cli":
+            return False
+        if should_rotate_password(pol, ts):
+            self.refresh_password(persist=True)
+            return True
+        return False
+
+    def on_session_disconnected(self) -> None:
+        with self._lock:
+            pol = self.password_policy
+            src = self.password_source
+        if pol == "on_disconnect" and src != "cli":
+            self.refresh_password(persist=True)
 
     def set_accepting(self, enabled: bool) -> bool:
         with self._lock:
@@ -340,9 +460,11 @@ class HostRuntimeConfig:
         return self.accepting_connections
 
     def to_local_info(self) -> Dict[str, Any]:
+        self.maybe_rotate_if_due()
         with self._lock:
             pwd = self.password
             src = self.password_source
+            policy = self.password_policy
             accepting = self.accepting_connections
             relay_connected = self.relay_connected
             relay_error = self.relay_error
@@ -373,6 +495,7 @@ class HostRuntimeConfig:
             "device_id_formatted": format_device_id(self.device_id),
             "password": pwd,
             "password_source": src,
+            "password_policy": policy,
             "accepting_connections": accepting,
             "relay_connected": relay_connected,
             "relay_error": relay_error,
@@ -382,6 +505,7 @@ class HostRuntimeConfig:
             "connect_code": connect_code,
             "max_fps": MAX_FPS,
             "capture_backend": "dxcam+mss" if dxcam is not None else "mss",
+            "hw_encoder": HW_ENCODER_NAME,
             "webrtc_available": WEBRTC_AVAILABLE,
             "audio_available": AUDIO_CAPTURE_AVAILABLE,
             "clipboard_available": pyperclip is not None,
@@ -828,6 +952,7 @@ class SessionState:
         self.max_height = 1080
         self.bitrate_kbps = 4500
         self.adaptive_quality = True
+        self.true_color_444 = False
         self.last_rtt_ms = 0.0
         self.jpeg_streaming = False
         self.force_keyframe = True
@@ -838,6 +963,8 @@ class SessionState:
         self.terminal_cwd = (initial_cwd or Path.home()).resolve()
 
     def effective_quality(self) -> int:
+        if self.true_color_444:
+            return max(92, self.quality)
         if self.adaptive_quality:
             return compute_adaptive_quality(self.quality, self.last_rtt_ms)
         return self.quality
@@ -865,6 +992,7 @@ def collect_host_stats(file_root: Path, capturer: Optional[ScreenCapturer] = Non
         "python_version": platform.python_version(),
         "max_fps": MAX_FPS,
         "capture_backend": "dxcam+mss" if (capturer and capturer._dx_cam is not None) else "mss",
+        "hw_encoder": HW_ENCODER_NAME,
         "webrtc_available": WEBRTC_AVAILABLE,
         "audio_available": AUDIO_CAPTURE_AVAILABLE,
         "clipboard_available": pyperclip is not None,
@@ -1065,6 +1193,10 @@ async def dispatch_authenticated_message(
                 pass
         if "adaptive_quality" in payload:
             state.adaptive_quality = bool(payload["adaptive_quality"])
+        if "true_color_444" in payload:
+            state.true_color_444 = bool(payload["true_color_444"])
+            if state.true_color_444:
+                state.bitrate_kbps = max(state.bitrate_kbps, 20000)
         if "audio" in payload:
             state.audio_enabled = bool(payload["audio"])
         if "monitor_index" in payload:
@@ -1126,6 +1258,13 @@ async def dispatch_authenticated_message(
         muted = bool(payload.get("muted", True))
         ok, message = set_host_speaker_mute(muted)
         await send_json({"type": "action_result", "action": "host_audio_mute", "ok": ok, "muted": muted, "message": message})
+        return
+
+    if msg_type == "privacy_curtain":
+        enabled = bool(payload.get("enabled", False))
+        text = str(payload.get("text", "OmniDesk 隐私防窥保护中"))
+        ok, message = _PRIVACY_CURTAIN.set_enabled(enabled, text=text)
+        await send_json({"type": "action_result", "action": "privacy_curtain", "ok": ok, "enabled": enabled, "message": message})
         return
 
     if msg_type == "power_action":
@@ -1489,12 +1628,73 @@ def _attach_local_control_routes(app: web.Application, host_cfg: HostRuntimeConf
                 await client_ws.close()
         return client_ws
 
+    async def local_pwd_policy_handler(request: web.Request) -> web.Response:
+        _require_loopback(request)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        host_cfg.set_password_policy(str(body.get("policy", "manual")))
+        return web.json_response(host_cfg.to_local_info())
+
+    async def local_lan_scan_handler(request: web.Request) -> web.Response:
+        _require_loopback(request)
+        loop = asyncio.get_running_loop()
+        hosts = await loop.run_in_executor(None, discover_lan_hosts, 1.2, LAN_DISCOVERY_PORT)
+        return web.json_response({"status": "ok", "hosts": hosts})
+
     app.router.add_get("/api/local-host-info", local_info_handler)
     app.router.add_post("/api/local-refresh-password", local_refresh_pwd_handler)
+    app.router.add_post("/api/local-pwd-policy", local_pwd_policy_handler)
+    app.router.add_get("/api/local-lan-scan", local_lan_scan_handler)
     app.router.add_post("/api/local-toggle-accept", local_toggle_accept_handler)
     app.router.add_post("/api/local-wol", local_wol_handler)
     app.router.add_post("/api/local-shutdown", local_shutdown_handler)
     app.router.add_get("/ws/proxy", local_ws_proxy_handler)
+
+
+class _LanDiscoveryProtocol(asyncio.DatagramProtocol):
+    def __init__(self, host_cfg: HostRuntimeConfig) -> None:
+        self.host_cfg = host_cfg
+        self.transport: Optional[asyncio.DatagramTransport] = None
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        self.transport = transport  # type: ignore[assignment]
+
+    def datagram_received(self, data: bytes, addr: Tuple[str, int]) -> None:
+        if self.transport is None or data.strip() != LAN_DISCOVERY_MAGIC:
+            return
+        try:
+            payload = build_lan_announce_payload(
+                {
+                    "device_id": self.host_cfg.device_id,
+                    "device_id_formatted": format_device_id(self.host_cfg.device_id),
+                    "hostname": socket.gethostname(),
+                    "platform": platform.system(),
+                    "port": self.host_cfg.port,
+                    "mac": detect_primary_mac(),
+                    "webrtc_available": WEBRTC_AVAILABLE,
+                    "max_fps": MAX_FPS,
+                }
+            )
+            self.transport.sendto(payload, addr)
+        except Exception:
+            pass
+
+
+async def _start_lan_discovery_responder(host_cfg: HostRuntimeConfig) -> Optional[asyncio.DatagramTransport]:
+    try:
+        loop = asyncio.get_running_loop()
+        transport, _ = await loop.create_datagram_endpoint(
+            lambda: _LanDiscoveryProtocol(host_cfg),
+            local_addr=("0.0.0.0", LAN_DISCOVERY_PORT),
+            allow_broadcast=True,
+        )
+        logger.info("LAN auto-discovery responder active on UDP :%d", LAN_DISCOVERY_PORT)
+        return transport
+    except OSError as exc:
+        logger.debug("LAN discovery responder unavailable on UDP :%d (%s)", LAN_DISCOVERY_PORT, exc)
+        return None
 
 
 async def _start_loopback_control_sidecar(host_cfg: HostRuntimeConfig, port: int) -> Optional[web.AppRunner]:
@@ -1663,6 +1863,7 @@ def create_direct_app(
                             {"type": "auth_result", "ok": False, "message": "尝试次数过多，请 1 分钟后再试"}
                         )
                         continue
+                    host_cfg.maybe_rotate_if_due()
                     if verify_password(str(payload.get("password", "")), host_cfg.password):
                         limiter.reset(client_ip)
                         authed = True
@@ -1729,8 +1930,11 @@ def create_direct_app(
             file_mgr.abort_client_uploads(client_id)
             await tunnel_mgr.close_client_tunnels(client_id)
             await webrtc_mgr.close_client(client_id)
-            if authed and state.auto_lock_on_disconnect and not authed_sockets:
-                execute_power_action("lock")
+            if authed and not authed_sockets:
+                _PRIVACY_CURTAIN.close()
+                host_cfg.on_session_disconnected()
+                if state.auto_lock_on_disconnect:
+                    execute_power_action("lock")
         return ws
 
     app.router.add_get("/", index_handler)
@@ -1772,8 +1976,13 @@ async def run_direct_server(
     await runner.setup()
     site = web.TCPSite(runner, host, port)
     await site.start()
+    lan_transport = await _start_lan_discovery_responder(host_cfg)
     host_cfg.print_startup_banner()
-    await asyncio.Event().wait()
+    try:
+        await asyncio.Event().wait()
+    finally:
+        if lan_transport is not None:
+            lan_transport.close()
 
 
 async def run_relay_agent(
@@ -1799,6 +2008,7 @@ async def run_relay_agent(
     sidecar: Optional[web.AppRunner] = None
     if enable_local_api:
         sidecar = await _start_loopback_control_sidecar(host_cfg, local_api_port)
+    lan_transport = await _start_lan_discovery_responder(host_cfg)
 
     host_cfg.print_startup_banner()
     try:
@@ -1939,8 +2149,11 @@ async def run_relay_agent(
                                     file_mgr.abort_client_uploads(client_id)
                                     await tunnel_mgr.close_client_tunnels(client_id)
                                     await webrtc_mgr.close_client(client_id)
-                                    if was_authed and should_lock and not authed_clients:
-                                        execute_power_action("lock")
+                                    if was_authed and not authed_clients:
+                                        _PRIVACY_CURTAIN.close()
+                                        host_cfg.on_session_disconnected()
+                                        if should_lock:
+                                            execute_power_action("lock")
                                     continue
 
                                 if msg_type == "pause_stream":
@@ -1960,6 +2173,7 @@ async def run_relay_agent(
                                             {"type": "auth_result", "ok": False, "message": "尝试次数过多，请稍后再试"}
                                         )
                                         continue
+                                    host_cfg.maybe_rotate_if_due()
                                     if verify_password(str(payload.get("password", "")), host_cfg.password):
                                         limiter.reset(client_ip)
                                         authed_clients.add(client_id)
@@ -2042,6 +2256,8 @@ async def run_relay_agent(
                 logger.warning("Relay connection lost (%s). Reconnecting in 5s...", exc)
                 await asyncio.sleep(5)
     finally:
+        if lan_transport is not None:
+            lan_transport.close()
         if sidecar is not None:
             await sidecar.cleanup()
 
@@ -2101,6 +2317,8 @@ def main() -> None:
         port=args.port,
         relay_ws_url=args.relay or "",
         config_path=cfg_path,
+        password_policy=creds.get("password_policy", "manual"),
+        password_updated_at=creds.get("password_updated_at"),
     )
 
     ice_servers = parse_ice_servers(args.stun, args.turn)
@@ -2158,6 +2376,7 @@ def main() -> None:
     except KeyboardInterrupt:
         logger.info("OmniDesk v3.0 Host stopped.")
     finally:
+        _PRIVACY_CURTAIN.close()
         controller.release_all()
         file_mgr.cleanup_all()
 
