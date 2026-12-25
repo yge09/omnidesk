@@ -1607,6 +1607,10 @@
             <input id="setting-relay-token" class="input mono" type="password" placeholder="输入与你中继服务器一致的 Relay Token" />
           </div>
 
+          <label id="setting-sync-host-wrap" class="hidden" style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--uu-blue); font-weight: 500; cursor: pointer;">
+            <input id="setting-sync-host-relay" type="checkbox" checked /> 保存时自动将本机被控端接入此中继服务器（让其他设备可云端同步并远控本机）
+          </label>
+
           <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-top: 4px;">
             <div style="display: flex; gap: 8px;">
               <button id="export-config-btn" class="btn btn-secondary">导出设备列表 JSON</button>
@@ -4361,6 +4365,8 @@
         $("setting-reconnect").checked = settings.autoReconnect !== false;
         $("setting-relay-url").value = settings.relayUrl || "";
         $("setting-relay-token").value = settings.relayToken || "";
+        const syncWrap = $("setting-sync-host-wrap");
+        if (syncWrap) syncWrap.classList.toggle("hidden", !hasTauriHostBridge());
       }
       $("setting-preset").addEventListener("change", () => {
         const p = QUALITY_PRESETS[$("setting-preset").value];
@@ -4370,7 +4376,7 @@
         $("setting-scale").value = String(p.scale);
         $("setting-quality").value = String(p.quality);
       });
-      $("save-settings-btn").addEventListener("click", () => {
+      $("save-settings-btn").addEventListener("click", async () => {
         settings.transport = $("setting-transport").value;
         settings.preset = $("setting-preset").value;
         settings.fps = Number($("setting-fps").value);
@@ -4383,6 +4389,28 @@
         settings.relayUrl = $("setting-relay-url").value.trim();
         settings.relayToken = $("setting-relay-token").value.trim();
         saveSettings();
+
+        if (hasTauriHostBridge() && settings.relayUrl && $("setting-sync-host-relay").checked) {
+          const port = Number($("local-host-port-input").value) || 8765;
+          const autoStart = $("host-autostart-cb") ? $("host-autostart-cb").checked : true;
+          $("host-mode-select").value = "relay";
+          $("host-relay-url").value = settings.relayUrl;
+          $("host-relay-token").value = settings.relayToken;
+          syncHostModeFieldsVisibility();
+          try {
+            const st = await invokeTauri("configure_bundled_host", {
+              mode: "relay",
+              relayUrl: settings.relayUrl,
+              relayToken: settings.relayToken,
+              port,
+              autoStart
+            });
+            tauriHostStatus = st;
+            pollLocalHostUntilReady(20, 1000);
+            showToast("设置已保存，本机被控端已自动接入公网中继服务器");
+            return;
+          } catch (_) {}
+        }
         showToast("设置已保存");
       });
       $("export-config-btn").addEventListener("click", () => {
@@ -4630,20 +4658,37 @@
         const rawRelay = settings.relayUrl || (originInfo && originInfo.mode === "relay" ? location.origin : "");
         const ep = parseEndpoint(rawRelay, "relay", "");
         if (!ep) {
-          showToast("请先在「连接设置」填写你的 VPS 中继地址与云同步口令");
+          showToast("请先在「系统设置」填写你的 VPS 中继地址与云同步口令");
           switchTab("settings");
           return;
         }
         try {
-          const headers = {};
-          if (settings.relayToken) headers["X-Relay-Token"] = settings.relayToken;
-          const res = await fetch(`${ep.httpBase}/api/devices`, { headers });
-          if (res.status === 401) {
-            showToast("云同步口令（Relay Token）无效，请在「连接设置」检查");
+          let status = 0;
+          let data = null;
+
+          // Desktop App (Tauri): proxy through native Rust HTTP to bypass macOS WKWebView ATS/CORS restrictions
+          if (hasTauriHostBridge()) {
+            const resp = await invokeTauri("proxy_relay_devices", {
+              relayUrl: ep.httpBase,
+              relayToken: settings.relayToken || ""
+            });
+            status = Number(resp && resp.status ? resp.status : 0);
+            if (status === 200) {
+              data = JSON.parse(resp.body || "{}");
+            }
+          } else {
+            const tok = (settings.relayToken || "").trim();
+            const q = tok ? `?token=${encodeURIComponent(tok)}` : "";
+            const res = await fetch(`${ep.httpBase}/api/devices${q}`);
+            status = res.status;
+            if (res.ok) data = await res.json();
+          }
+
+          if (status === 401) {
+            showToast("云同步口令（Relay Token）无效，请在「系统设置」检查");
             return;
           }
-          if (!res.ok) throw new Error("HTTP " + res.status);
-          const data = await res.json();
+          if (status !== 200 || !data) throw new Error("HTTP " + status);
           const list = Array.isArray(data.devices) ? data.devices : [];
           let added = 0;
           let updated = 0;
@@ -4679,7 +4724,8 @@
           renderDevices();
           showToast(`云端同步完成：新增 ${added} 台，更新 ${updated} 台`);
         } catch (err) {
-          showToast("云端设备同步失败: " + (err && err.message ? err.message : "网络不可达"));
+          const msg = typeof err === "string" ? err : (err && err.message ? err.message : "网络不可达");
+          showToast("云端设备同步失败: " + msg, 4500);
         }
       }
       $("cloud-sync-btn").addEventListener("click", syncCloudDevices);

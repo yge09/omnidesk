@@ -373,6 +373,84 @@ fn configure_bundled_host(
     build_status_locked(&mut rt)
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct ProxyHttpResponse {
+    status: u16,
+    body: String,
+}
+
+fn normalize_relay_http_base(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut base = if let Some(rest) = trimmed.strip_prefix("wss://") {
+        format!("https://{}", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("ws://") {
+        format!("http://{}", rest)
+    } else if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        trimmed.to_string()
+    } else if trimmed.contains(':') {
+        format!("http://{}", trimmed)
+    } else {
+        format!("https://{}", trimmed)
+    };
+    for suffix in ["/ws/host", "/ws/client", "/api/devices"] {
+        if let Some(prefix) = base.strip_suffix(suffix) {
+            base = prefix.to_string();
+        }
+    }
+    base.trim_end_matches('/').to_string()
+}
+
+#[tauri::command]
+fn proxy_relay_devices(relay_url: String, relay_token: String) -> Result<ProxyHttpResponse, String> {
+    let base = normalize_relay_http_base(&relay_url);
+    if base.is_empty() {
+        return Err("中继服务器地址为空".to_string());
+    }
+    let target = format!("{}/api/devices", base);
+    let curl_bin = if cfg!(target_os = "windows") {
+        "curl.exe"
+    } else {
+        "curl"
+    };
+    let mut cmd = Command::new(curl_bin);
+    cmd.arg("-sS")
+        .arg("--max-time")
+        .arg("8")
+        .arg("-w")
+        .arg("\n%{http_code}");
+    let tok = relay_token.trim();
+    if !tok.is_empty() {
+        cmd.arg("-H").arg(format!("X-Relay-Token: {}", tok));
+    }
+    cmd.arg(&target);
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("无法调用系统 curl ({}): {}", curl_bin, e))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("无法连接到中继服务器 {}", target)
+        } else {
+            stderr
+        });
+    }
+    let raw = String::from_utf8_lossy(&output.stdout).to_string();
+    let (body_part, code_part) = raw.rsplit_once('\n').unwrap_or((&raw, "200"));
+    let status = code_part.trim().parse::<u16>().unwrap_or(0);
+    Ok(ProxyHttpResponse {
+        status,
+        body: body_part.to_string(),
+    })
+}
+
 #[tauri::command]
 fn stop_bundled_host(state: State<'_, HostManager>) -> BundledHostStatus {
     let mut rt = state.inner.lock().unwrap();
@@ -402,7 +480,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_bundled_host_status,
             configure_bundled_host,
-            stop_bundled_host
+            stop_bundled_host,
+            proxy_relay_devices
         ])
         .build(tauri::generate_context!())
         .expect("error while building OmniDesk UU desktop client");
