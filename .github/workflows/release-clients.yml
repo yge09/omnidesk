@@ -124,10 +124,17 @@ jobs:
           elif [[ "${{ matrix.label }}" == "macos-arm64" || "${{ matrix.label }}" == "macos-x64" ]]; then
             APP=$(find "$BUNDLE_ROOT" -path "*/bundle/macos/*.app" -maxdepth 6 | head -n 1)
             if [[ -n "$APP" ]]; then
+              STAGE="dmg-stage-${{ matrix.label }}"
+              rm -rf "$STAGE"
+              mkdir -p "$STAGE"
+              ditto "$APP" "$STAGE/OmniDesk.app"
               # Properly bind Info.plist (com.omnidesk.client) and seal bundled omnidesk-host for macOS TCC permissions
-              codesign --force --deep --sign - "$APP"
-              codesign -dv --verbose=2 "$APP" 2>&1 || true
-              hdiutil create -volname "OmniDesk" -srcfolder "$APP" -ov -format UDZO "release-assets/OmniDesk-${{ matrix.label }}.dmg"
+              codesign --force --deep --sign - "$STAGE/OmniDesk.app"
+              codesign --verify --deep --strict "$STAGE/OmniDesk.app"
+              codesign -dv --verbose=2 "$STAGE/OmniDesk.app" 2>&1 || true
+              ln -s /Applications "$STAGE/Applications"
+              hdiutil create -volname "OmniDesk" -srcfolder "$STAGE" -ov -format UDZO "release-assets/OmniDesk-${{ matrix.label }}.dmg"
+              rm -rf "$STAGE"
             fi
           elif [[ "${{ matrix.label }}" == "linux-x64" ]]; then
             APPIMG=$(find "$BUNDLE_ROOT" -path "*/bundle/appimage/*.AppImage" | head -n 1)
