@@ -133,7 +133,16 @@ jobs:
               codesign --verify --deep --strict "$STAGE/OmniDesk.app"
               codesign -dv --verbose=2 "$STAGE/OmniDesk.app" 2>&1 || true
               ln -s /Applications "$STAGE/Applications"
-              hdiutil create -volname "OmniDesk" -srcfolder "$STAGE" -ov -format UDZO "release-assets/OmniDesk-${{ matrix.label }}.dmg"
+              DMG_OUT="release-assets/OmniDesk-${{ matrix.label }}.dmg"
+              for attempt in 1 2 3 4 5; do
+                rm -f "$DMG_OUT"
+                if hdiutil create -volname "OmniDesk" -srcfolder "$STAGE" -ov -format UDZO "$DMG_OUT"; then
+                  break
+                fi
+                echo "hdiutil returned Resource busy (attempt $attempt/5), retrying in 4s..."
+                sleep 4
+              done
+              test -f "$DMG_OUT"
               rm -rf "$STAGE"
             fi
           elif [[ "${{ matrix.label }}" == "linux-x64" ]]; then
