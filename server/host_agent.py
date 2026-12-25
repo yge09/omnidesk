@@ -506,8 +506,8 @@ class ScreenCapturer:
     def _fast_shot_digest(self, shot: Any, scale: float, quality: int, max_height: int = 0) -> bytes:
         h = hashlib.blake2b(digest_size=16)
         h.update(f"{self.monitor_index}:{shot.size}:{scale:.2f}:{quality}:{max_height}".encode("ascii"))
-        mv = memoryview(shot.bgra)
-        h.update(mv[::256])
+        # Materialize contiguous bytes slice so hashlib.blake2b never hits non-C-contiguous memoryview error
+        h.update(bytes(shot.bgra[::256]))
         return h.digest()
 
     def _encode_jpeg(self, img: Image.Image, quality: int) -> bytes:
