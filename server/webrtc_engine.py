@@ -109,7 +109,7 @@ def inject_sdp_bitrate(sdp: str, bitrate_kbps: int) -> str:
             out.append(f"b=AS:{kbps}")
             inserted_as = True
             continue
-        if in_video and line.startswith("a=fmtp:") and "x-google-max-bitrate" not in line:
+        if in_video and line.startswith("a=fmtp:") and "apt=" not in line and "x-google-max-bitrate" not in line:
             out.append(
                 f"{line};x-google-min-bitrate={min_kbps};x-google-start-bitrate={start_kbps};x-google-max-bitrate={kbps}"
             )

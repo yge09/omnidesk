@@ -1296,7 +1296,7 @@
             独立客户端模式
           </div>
         </div>
-        <button id="sidebar-update-btn" class="theme-toggle-btn" title="检查 OmniDesk 新版本并一键下载更新">🔄 v4.0.1 · 检查更新</button>
+        <button id="sidebar-update-btn" class="theme-toggle-btn" title="检查 OmniDesk 新版本并一键下载更新">🔄 v4.0.2 · 检查更新</button>
         <button id="theme-toggle-btn" class="theme-toggle-btn" title="切换网易 UU 纯净蓝白 / 深色极夜主题">🌙 切换深色极夜</button>
       </div>
     </aside>
@@ -1763,7 +1763,7 @@
           <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
             <div>
               <div style="font-size: 14.5px; font-weight: 700;">软件版本与更新</div>
-              <div id="settings-version-text" style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">当前版本：v4.0.1</div>
+              <div id="settings-version-text" style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">当前版本：v4.0.2</div>
               <div id="settings-update-status" style="font-size: 12px; color: var(--uu-blue); margin-top: 4px;">点击右侧按钮检查 GitHub Releases 最新安装包</div>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: 8px;">
@@ -3106,7 +3106,13 @@
 
       function openClientWebSocket(wsUrl) {
         const isPlainRemoteWs = /^ws:\/\/(?!127\.0\.0\.1(?::|\/|$)|localhost(?::|\/|$)|\[::1\])/i.test(wsUrl);
-        const needsLoopbackProxy = isPlainRemoteWs && (location.protocol === "tauri:" || location.protocol === "https:");
+        // On macOS WKWebView, direct remote plain ws:// is cancelled by NetworkSessionCocoa even from http://127.0.0.1:18766;
+        // always tunnel remote plain ws:// through our local loopback /ws/proxy when running in macOS desktop app.
+        const needsLoopbackProxy = isPlainRemoteWs && (
+          location.protocol === "tauri:" ||
+          location.protocol === "https:" ||
+          Boolean(getMacLoopbackIpcToken())
+        );
         const buildProxyUrl = () => {
           const port = Number($("local-host-port-input") && $("local-host-port-input").value) || 8765;
           return `ws://127.0.0.1:${port}/ws/proxy?target=${encodeURIComponent(wsUrl)}`;
@@ -3329,9 +3335,14 @@
 
           case "webrtc_answer":
             if (sess.pc) {
-              await sess.pc.setRemoteDescription(
-                new RTCSessionDescription({ sdp: msg.sdp, type: msg.sdp_type || "answer" })
-              );
+              try {
+                await sess.pc.setRemoteDescription(
+                  new RTCSessionDescription({ sdp: msg.sdp, type: msg.sdp_type || "answer" })
+                );
+              } catch (err) {
+                showToast("WebRTC 协商不兼容，已自动切换 JPEG 模式");
+                switchToJpeg("JPEG 兼容模式");
+              }
             }
             break;
 
@@ -6020,7 +6031,7 @@
       // =========================================================================
       //  CHECK FOR UPDATES & ONE-CLICK DOWNLOAD / INSTALLER LAUNCH
       // =========================================================================
-      const APP_FALLBACK_VERSION = "4.0.1";
+      const APP_FALLBACK_VERSION = "4.0.2";
       const RELEASES_URL = "https://github.com/yge09/omnidesk/releases";
       let appMeta = { version: APP_FALLBACK_VERSION, os: "", arch: "", releases_url: RELEASES_URL };
       let latestUpdateInfo = null;
@@ -6211,7 +6222,13 @@
         }
       });
 
-      if (!getMacLoopbackIpcToken() && "serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+      if (getMacLoopbackIpcToken()) {
+        if ("serviceWorker" in navigator && navigator.serviceWorker.getRegistrations) {
+          navigator.serviceWorker.getRegistrations()
+            .then((regs) => regs.forEach((r) => r.unregister()))
+            .catch(() => {});
+        }
+      } else if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
         navigator.serviceWorker.register("./sw.js").catch(() => {});
       }
 

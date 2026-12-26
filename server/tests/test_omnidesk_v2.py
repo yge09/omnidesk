@@ -199,13 +199,15 @@ class TestOmniDeskV2(unittest.TestCase):
 
         sample_sdp = (
             "v=0\r\n"
-            "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+            "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\n"
             "c=IN IP4 0.0.0.0\r\n"
             "a=fmtp:96 level-asymmetry-allowed=1\r\n"
+            "a=fmtp:97 apt=96\r\n"
         )
         boosted = inject_sdp_bitrate(sample_sdp, 40000)
         self.assertIn("b=AS:40000", boosted)
         self.assertIn("x-google-max-bitrate=40000", boosted)
+        self.assertIn("a=fmtp:97 apt=96\r\n", boosted)
 
     def test_wol_magic_packet_builder(self) -> None:
         self.assertEqual(normalize_mac_address("aa-bb-cc-dd-ee-ff"), "AA:BB:CC:DD:EE:FF")

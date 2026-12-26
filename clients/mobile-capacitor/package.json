@@ -1,6 +1,6 @@
 {
   "name": "omnidesk-uu-mobile",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "private": true,
   "dependencies": {
     "@capacitor/core": "^6.1.0"
