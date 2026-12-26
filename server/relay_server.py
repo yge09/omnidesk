@@ -18,6 +18,9 @@ from protocol import (
     AuthRateLimiter,
     extract_client_ip,
     format_device_id,
+    merge_ice_servers,
+    parse_ice_env_specs,
+    parse_ice_servers,
     send_wol_magic_packet,
     verify_relay_token,
 )
@@ -183,12 +186,18 @@ def create_app(
     expose_hosts: bool = False,
     trust_proxy: bool = True,
     data_dir: Optional[Path] = None,
+    ice_servers: Optional[List[Dict[str, Any]]] = None,
 ) -> web.Application:
     app = web.Application(middlewares=[cors_middleware])
     store_path = (data_dir / "devices.json") if data_dir else None
     registry = DeviceRegistry(store_path=store_path)
     hub = RelayHub(registry)
     host_token_limiter = AuthRateLimiter(max_failures=10, window_seconds=120.0)
+    relay_ice_servers: List[Dict[str, Any]] = list(ice_servers or [])
+    has_turn = any(
+        any(str(u).lower().startswith(("turn:", "turns:")) for u in (s.get("urls") or []))
+        for s in relay_ice_servers
+    )
     app["hub"] = hub
 
     def _is_token_authorized(request: web.Request) -> bool:
@@ -225,8 +234,9 @@ def create_app(
         body = {
             "status": "ok",
             "mode": "relay",
-            "version": "3.0",
+            "version": "4.1",
             "relay_token_required": bool(relay_token),
+            "turn_enabled": has_turn,
             "online_host_count": len(hub.hosts),
         }
         if can_list_hosts:
@@ -283,6 +293,11 @@ def create_app(
         ws = web.WebSocketResponse(max_msg_size=16 * 1024 * 1024, heartbeat=20)
         await ws.prepare(request)
         await hub.register_host(device_id, ws)
+        if relay_ice_servers:
+            try:
+                await ws.send_json({"type": "relay_config", "ice_servers": relay_ice_servers})
+            except Exception:
+                pass
 
         try:
             async for msg in ws:
@@ -315,6 +330,11 @@ def create_app(
                         and payload.get("ok") is True
                     ):
                         hub.mark_controller_authed(device_id, target_cid)
+                        if relay_ice_servers:
+                            payload["ice_servers"] = merge_ice_servers(
+                                relay_ice_servers,
+                                payload.get("ice_servers") or [],
+                            )
 
                     group = hub.controllers.get(device_id, {})
                     if target_cid:
@@ -420,6 +440,8 @@ def main() -> None:
     )
     parser.add_argument("--expose-hosts", action="store_true", help="Expose online device IDs in public /api/health")
     parser.add_argument("--no-trust-proxy", action="store_true", help="Ignore X-Real-IP / X-Forwarded-For headers")
+    parser.add_argument("--stun", action="append", help="STUN server URL (or set OMNIDESK_STUN_URLS)")
+    parser.add_argument("--turn", action="append", help="TURN spec: turn:host:3478|user|pass (or set OMNIDESK_TURN_URLS)")
     args = parser.parse_args()
 
     if not args.relay_token:
@@ -427,13 +449,22 @@ def main() -> None:
             "Running relay WITHOUT --relay-token / OMNIDESK_RELAY_TOKEN. "
             "Set a token before exposing this relay to the public internet!"
         )
+    stun_specs = list(args.stun or []) + parse_ice_env_specs(os.environ.get("OMNIDESK_STUN_URLS"))
+    turn_specs = list(args.turn or []) + parse_ice_env_specs(os.environ.get("OMNIDESK_TURN_URLS"))
+    relay_ice = parse_ice_servers(stun_specs or None, turn_specs or None) if (stun_specs or turn_specs) else []
     data_dir = Path(args.data_dir).expanduser() if args.data_dir else None
-    logger.info("Starting OmniDesk v3.0 Relay Server on http://%s:%d", args.host, args.port)
+    logger.info(
+        "Starting OmniDesk v4.1 Relay Server on http://%s:%d (TURN: %s)",
+        args.host,
+        args.port,
+        "enabled" if turn_specs else "disabled",
+    )
     app = create_app(
         relay_token=args.relay_token,
         expose_hosts=args.expose_hosts,
         trust_proxy=not args.no_trust_proxy,
         data_dir=data_dir,
+        ice_servers=relay_ice,
     )
     web.run_app(app, host=args.host, port=args.port, print=None)
 

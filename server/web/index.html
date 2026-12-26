@@ -1296,7 +1296,7 @@
             独立客户端模式
           </div>
         </div>
-        <button id="sidebar-update-btn" class="theme-toggle-btn" title="检查 OmniDesk 新版本并一键下载更新">🔄 v4.0.2 · 检查更新</button>
+        <button id="sidebar-update-btn" class="theme-toggle-btn" title="检查 OmniDesk 新版本并一键下载更新">🔄 v4.1.0 · 检查更新</button>
         <button id="theme-toggle-btn" class="theme-toggle-btn" title="切换网易 UU 纯净蓝白 / 深色极夜主题">🌙 切换深色极夜</button>
       </div>
     </aside>
@@ -1742,6 +1742,11 @@
             <input id="setting-relay-token" class="input mono" type="password" placeholder="输入与你中继服务器一致的 Relay Token" />
           </div>
 
+          <div class="field" style="margin: 0;">
+            <label>自定义 WebRTC TURN 中继（可选，留空自动使用中继服务端下发的 coturn）</label>
+            <input id="setting-turn-spec" class="input mono" type="text" placeholder="例如 turn:你的服务器IP:3478|omnidesk|密码（留空自动获取）" />
+          </div>
+
           <label id="setting-sync-host-wrap" class="hidden" style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--uu-blue); font-weight: 500; cursor: pointer;">
             <input id="setting-sync-host-relay" type="checkbox" checked /> 保存时自动将本机被控端接入此中继服务器（让其他设备可云端同步并远控本机）
           </label>
@@ -1763,7 +1768,7 @@
           <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
             <div>
               <div style="font-size: 14.5px; font-weight: 700;">软件版本与更新</div>
-              <div id="settings-version-text" style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">当前版本：v4.0.2</div>
+              <div id="settings-version-text" style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">当前版本：v4.1.0</div>
               <div id="settings-update-status" style="font-size: 12px; color: var(--uu-blue); margin-top: 4px;">点击右侧按钮检查 GitHub Releases 最新安装包</div>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: 8px;">
@@ -2233,7 +2238,8 @@
         autoKeyMap: true,
         trueColor444: false,
         relayUrl: "",
-        relayToken: ""
+        relayToken: "",
+        turnSpec: ""
       };
 
       let settings = Object.assign({}, defaultSettings);
@@ -2296,6 +2302,7 @@
         statsTimer: null,
         rtcFallbackTimer: null,
         rtcFrameTimer: null,
+        rtcDisconnectTimer: null,
         currentBlobUrl: null,
         lastMoveSent: 0,
         isPip: false,
@@ -2826,6 +2833,8 @@
         sess.rtcFallbackTimer = null;
         clearTimeout(sess.rtcFrameTimer);
         sess.rtcFrameTimer = null;
+        clearTimeout(sess.rtcDisconnectTimer);
+        sess.rtcDisconnectTimer = null;
         sess.rtcStatsPrevBytes = 0;
         sess.rtcStatsPrevTs = 0;
         sess.rtcBitrateKbps = 0;
@@ -2878,16 +2887,53 @@
         } catch (_) {}
       }
 
+      function parseCustomTurnSpec(raw) {
+        const spec = String(raw || "").trim();
+        if (!spec) return [];
+        const parts = spec.split("|");
+        const url = (parts[0] || "").trim();
+        if (!url) return [];
+        const username = (parts[1] || "").trim();
+        const credential = (parts[2] || "").trim();
+        const out = [];
+        if (/^turn:/i.test(url)) {
+          const hp = url.slice(5).split("?")[0].trim();
+          if (hp) out.push({ urls: [`stun:${hp}`] });
+        }
+        const expanded = (/^turn:/i.test(url) && !/\?transport=/i.test(url))
+          ? [`${url}?transport=udp`, `${url}?transport=tcp`]
+          : [url];
+        expanded.forEach((u) => {
+          const entry = { urls: [u] };
+          if (username) entry.username = username;
+          if (credential) entry.credential = credential;
+          out.push(entry);
+        });
+        return out;
+      }
+
+      function hasTurnConfigured() {
+        const list = Array.isArray(sess.iceServers) ? sess.iceServers : [];
+        return list.some((s) => {
+          const urls = Array.isArray(s.urls) ? s.urls : (s.urls ? [s.urls] : []);
+          return urls.some((u) => /^turns?:/i.test(String(u)));
+        });
+      }
+
       async function startWebRTC() {
         closeWebRTC();
         showSurface("webrtc");
         $("sess-mode-select").value = "webrtc";
         $("sess-hud").textContent = "WebRTC 协商中...";
-        $("stage-status").textContent = "正在建立 WebRTC 低延迟视频通道...";
+        $("stage-status").textContent = hasTurnConfigured()
+          ? "正在建立 WebRTC 通道（优先 P2P，自动兜底 TURN 中继）..."
+          : "正在建立 WebRTC 低延迟视频通道...";
         $("stage-status").classList.remove("hidden");
 
         try {
-          const pc = new RTCPeerConnection({ iceServers: sess.iceServers });
+          const customIce = parseCustomTurnSpec(settings.turnSpec);
+          const effectiveIce = customIce.length ? [...customIce, ...(sess.iceServers || [])] : sess.iceServers;
+          const pc = new RTCPeerConnection({ iceServers: effectiveIce });
           sess.pc = pc;
           sess.inputDC = pc.createDataChannel("input", { ordered: true });
           pc.addTransceiver("video", { direction: "recvonly" });
@@ -2904,10 +2950,10 @@
             sess.rtcFrameTimer = setTimeout(() => {
               const v = $("webrtc-video");
               if (sess.pc === pc && sess.activeMode === "webrtc" && (!v || v.videoWidth === 0)) {
-                showToast("WebRTC 暂无画面输出，已自动切换至 JPEG 兼容模式");
+                showToast("WebRTC 已连上但暂无画面输出，已自动切换至 JPEG 兼容模式");
                 switchToJpeg("JPEG 自动回退");
               }
-            }, 5000);
+            }, 7000);
           };
 
           pc.ontrack = (ev) => {
@@ -2931,8 +2977,9 @@
             video.onresize = onFrameReady;
             video.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
             video.play().catch(() => {});
-            $("stage-status").textContent = "视频通道已建立，正在等待远端首帧画面...";
-            armFirstFrameWatchdog();
+            $("stage-status").textContent = hasTurnConfigured()
+              ? "正在打洞 / 连接 TURN 中继建立视频流..."
+              : "正在进行 P2P 打洞建立视频流...";
           };
 
           pc.onicecandidate = (ev) => {
@@ -2953,11 +3000,26 @@
             const st = pc.connectionState;
             if (st === "connected") {
               clearTimeout(sess.rtcFallbackTimer);
+              sess.rtcFallbackTimer = null;
+              clearTimeout(sess.rtcDisconnectTimer);
+              sess.rtcDisconnectTimer = null;
               $("sess-hud").textContent = `WebRTC · ${sess.lastRtt}`;
-              armFirstFrameWatchdog();
-            } else if (st === "failed" || st === "disconnected") {
+              const v = $("webrtc-video");
+              if (!v || v.videoWidth === 0) {
+                $("stage-status").textContent = "WebRTC 通道已连通，等待首帧画面...";
+                armFirstFrameWatchdog();
+              }
+            } else if (st === "failed") {
               showToast("WebRTC 连接受限，已自动回退 JPEG 模式");
               switchToJpeg("JPEG 自动回退");
+            } else if (st === "disconnected") {
+              clearTimeout(sess.rtcDisconnectTimer);
+              sess.rtcDisconnectTimer = setTimeout(() => {
+                if (sess.pc === pc && (pc.connectionState === "disconnected" || pc.connectionState === "failed")) {
+                  showToast("WebRTC 通道中断，已自动回退 JPEG 模式");
+                  switchToJpeg("JPEG 自动回退");
+                }
+              }, 3500);
             }
           };
 
@@ -2966,7 +3028,7 @@
               showToast("WebRTC 协商超时，已自动切换至 JPEG 模式");
               switchToJpeg("JPEG 自动回退");
             }
-          }, 10000);
+          }, 12000);
 
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
@@ -3245,6 +3307,7 @@
           ["采集引擎", `${stats.capture_backend || "mss"} · 最高 ${stats.max_fps || 144}Hz`],
           ["硬件编码器", stats.hw_encoder || "--"],
           ["传输链路", sess.activeMode === "webrtc" ? sess.rtcPathLabel : "JPEG 智能省流"],
+          ["ICE / TURN", hasTurnConfigured() ? "TURN 中继已就绪 ✓" : "仅 STUN (P2P)"],
           ["真彩 4:4:4", sess.trueColor444 ? "已开启" : "关闭"],
           ["实时延迟", sess.lastRtt],
           ["MAC 地址", stats.mac || "--"],
@@ -4694,6 +4757,7 @@
         $("setting-truecolor").checked = Boolean(settings.trueColor444);
         $("setting-relay-url").value = settings.relayUrl || "";
         $("setting-relay-token").value = settings.relayToken || "";
+        $("setting-turn-spec").value = settings.turnSpec || "";
         const syncWrap = $("setting-sync-host-wrap");
         if (syncWrap) syncWrap.classList.toggle("hidden", !hasTauriHostBridge());
         const deskBox = $("desktop-prefs-box");
@@ -4755,6 +4819,7 @@
         settings.trueColor444 = $("setting-truecolor").checked;
         settings.relayUrl = $("setting-relay-url").value.trim();
         settings.relayToken = $("setting-relay-token").value.trim();
+        settings.turnSpec = $("setting-turn-spec").value.trim();
         saveSettings();
         if (hasTauriHostBridge()) await saveDesktopPrefs(false);
 
@@ -6031,7 +6096,7 @@
       // =========================================================================
       //  CHECK FOR UPDATES & ONE-CLICK DOWNLOAD / INSTALLER LAUNCH
       // =========================================================================
-      const APP_FALLBACK_VERSION = "4.0.2";
+      const APP_FALLBACK_VERSION = "4.1.0";
       const RELEASES_URL = "https://github.com/yge09/omnidesk/releases";
       let appMeta = { version: APP_FALLBACK_VERSION, os: "", arch: "", releases_url: RELEASES_URL };
       let latestUpdateInfo = null;

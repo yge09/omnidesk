@@ -83,6 +83,10 @@ MAX_CLIPBOARD_CHARS = 256 * 1024
 DOWNLOAD_TICKET_TTL_SECONDS = 180.0
 
 DEFAULT_STUN_URL = "stun:stun.l.google.com:19302"
+DEFAULT_STUN_URLS = (
+    "stun:stun.miwifi.com:3478",
+    "stun:stun.l.google.com:19302",
+)
 
 _PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
@@ -561,28 +565,100 @@ def resolve_safe_path(root: Path, rel_path: str = "") -> Path:
     return candidate
 
 
+def parse_ice_env_specs(raw: Optional[str]) -> List[str]:
+    """Split comma/semicolon/newline-separated STUN or TURN specs from env vars."""
+    if not raw:
+        return []
+    out: List[str] = []
+    for part in re.split(r"[,;\n]+", raw):
+        s = part.strip()
+        if s:
+            out.append(s)
+    return out
+
+
 def parse_ice_servers(
     stun_urls: list[str] | None = None,
     turn_specs: list[str] | None = None,
 ) -> List[Dict[str, Any]]:
     servers: List[Dict[str, Any]] = []
-    for url in (stun_urls or [DEFAULT_STUN_URL]):
-        url = url.strip()
-        if url:
-            servers.append({"urls": [url]})
+    seen_stun: set[str] = set()
+    derived_stuns: List[str] = []
+    turn_entries: List[Dict[str, Any]] = []
 
     for spec in (turn_specs or []):
         spec = spec.strip()
         if not spec:
             continue
         parts = spec.split("|")
-        entry: Dict[str, Any] = {"urls": [parts[0].strip()]}
-        if len(parts) >= 2 and parts[1]:
-            entry["username"] = parts[1]
-        if len(parts) >= 3 and parts[2]:
-            entry["credential"] = parts[2]
-        servers.append(entry)
+        raw_url = parts[0].strip()
+        if not raw_url:
+            continue
+        user = parts[1].strip() if len(parts) >= 2 and parts[1].strip() else ""
+        cred = parts[2].strip() if len(parts) >= 3 and parts[2].strip() else ""
+
+        # Derive matching STUN server from self-hosted coturn (low-latency China STUN!)
+        if raw_url.lower().startswith("turn:"):
+            host_port = raw_url[5:].split("?", 1)[0].strip()
+            if host_port:
+                derived_stuns.append(f"stun:{host_port}")
+
+        # Expand bare turn:host:port into both UDP and TCP transports so proxies/firewalls
+        # that drop UDP can still relay WebRTC over TCP :3478!
+        if raw_url.lower().startswith("turn:") and "?transport=" not in raw_url.lower():
+            urls_to_add = [f"{raw_url}?transport=udp", f"{raw_url}?transport=tcp"]
+        else:
+            urls_to_add = [raw_url]
+
+        for u in urls_to_add:
+            entry: Dict[str, Any] = {"urls": [u]}
+            if user:
+                entry["username"] = user
+            if cred:
+                entry["credential"] = cred
+            turn_entries.append(entry)
+
+    raw_stuns = derived_stuns + list(stun_urls if stun_urls else DEFAULT_STUN_URLS)
+    for url in raw_stuns:
+        url = url.strip()
+        if url and url not in seen_stun:
+            seen_stun.add(url)
+            servers.append({"urls": [url]})
+
+    servers.extend(turn_entries)
     return servers
+
+
+def merge_ice_servers(
+    primary: List[Dict[str, Any]],
+    extra: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Merge ICE server lists while deduplicating by (urls, username) and preserving priority."""
+    merged: List[Dict[str, Any]] = []
+    seen: set[tuple[tuple[str, ...], str]] = set()
+    for item in list(primary) + list(extra):
+        if not isinstance(item, dict):
+            continue
+        urls_raw = item.get("urls", [])
+        if isinstance(urls_raw, str):
+            urls_list = [urls_raw.strip()] if urls_raw.strip() else []
+        elif isinstance(urls_raw, list):
+            urls_list = [str(u).strip() for u in urls_raw if str(u).strip()]
+        else:
+            continue
+        if not urls_list:
+            continue
+        key = (tuple(urls_list), str(item.get("username") or ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        clean: Dict[str, Any] = {"urls": urls_list}
+        if item.get("username"):
+            clean["username"] = str(item["username"])
+        if item.get("credential"):
+            clean["credential"] = str(item["credential"])
+        merged.append(clean)
+    return merged
 
 
 @dataclass

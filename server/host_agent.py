@@ -69,7 +69,9 @@ from protocol import (
     is_allowed_local_origin,
     is_direct_loopback_request,
     load_or_create_host_credentials,
+    merge_ice_servers,
     normalize_password_policy,
+    parse_ice_env_specs,
     parse_ice_servers,
     relay_ws_to_http_base,
     resolve_quality_preset,
@@ -2037,6 +2039,7 @@ async def run_relay_agent(
                         )
                         host_cfg.set_relay_status(True, "")
                         logger.info("Connected to relay as '%s'", host_cfg.device_id)
+                        active_ice_servers: List[Dict[str, Any]] = list(ice_servers)
                         authed_clients: set[str] = set()
                         client_states: Dict[str, SessionState] = {}
                         client_tasks: Dict[str, Set[asyncio.Task[Any]]] = {}
@@ -2115,6 +2118,17 @@ async def run_relay_agent(
                                     continue
 
                                 msg_type = payload.get("type")
+                                if msg_type == "relay_config":
+                                    pushed_ice = payload.get("ice_servers")
+                                    if isinstance(pushed_ice, list) and pushed_ice:
+                                        active_ice_servers = merge_ice_servers(pushed_ice, ice_servers)
+                                        webrtc_mgr.ice_servers = active_ice_servers
+                                        logger.info(
+                                            "Updated WebRTC ICE/TURN servers from relay (%d entries)",
+                                            len(active_ice_servers),
+                                        )
+                                    continue
+
                                 # Relay server can ask an online host to broadcast a WOL packet on its LAN
                                 if msg_type == "relay_wol_proxy":
                                     try:
@@ -2199,7 +2213,7 @@ async def run_relay_agent(
                                                 "input_permission": check_macos_accessibility_permission(),
                                                 "http_download_supported": False,
                                                 "cwd": str(st.terminal_cwd),
-                                                "ice_servers": ice_servers,
+                                                "ice_servers": active_ice_servers,
                                             }
                                         )
                                         if not WEBRTC_AVAILABLE:
@@ -2321,7 +2335,9 @@ def main() -> None:
         password_updated_at=creds.get("password_updated_at"),
     )
 
-    ice_servers = parse_ice_servers(args.stun, args.turn)
+    stun_specs = list(args.stun or []) + parse_ice_env_specs(os.environ.get("OMNIDESK_STUN_URLS"))
+    turn_specs = list(args.turn or []) + parse_ice_env_specs(os.environ.get("OMNIDESK_TURN_URLS"))
+    ice_servers = parse_ice_servers(stun_specs or None, turn_specs or None)
     if platform.system() == "Darwin":
         if not check_macos_screen_permission():
             logger.warning(

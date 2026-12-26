@@ -25,8 +25,10 @@ from protocol import (
     is_allowed_local_origin,
     is_direct_loopback_request,
     load_or_create_host_credentials,
+    merge_ice_servers,
     normalize_mac_address,
     normalize_password_policy,
+    parse_ice_env_specs,
     parse_ice_servers,
     parse_lan_announce_payload,
     relay_ws_to_http_base,
@@ -89,10 +91,21 @@ class TestOmniDeskV2(unittest.TestCase):
             stun_urls=["stun:stun.l.google.com:19302"],
             turn_specs=["turn:turn.example.com:3478|alice|s3cr3t"],
         )
-        self.assertEqual(len(servers), 2)
-        self.assertEqual(servers[0]["urls"], ["stun:stun.l.google.com:19302"])
-        self.assertEqual(servers[1]["username"], "alice")
-        self.assertEqual(servers[1]["credential"], "s3cr3t")
+        # Auto-derives stun:turn.example.com:3478 + explicit STUN + UDP TURN + TCP TURN
+        self.assertEqual(len(servers), 4)
+        self.assertEqual(servers[0]["urls"], ["stun:turn.example.com:3478"])
+        self.assertEqual(servers[1]["urls"], ["stun:stun.l.google.com:19302"])
+        self.assertEqual(servers[2]["urls"], ["turn:turn.example.com:3478?transport=udp"])
+        self.assertEqual(servers[2]["username"], "alice")
+        self.assertEqual(servers[2]["credential"], "s3cr3t")
+        self.assertEqual(servers[3]["urls"], ["turn:turn.example.com:3478?transport=tcp"])
+
+        self.assertEqual(
+            parse_ice_env_specs("turn:1.2.3.4:3478|u|p, turn:5.6.7.8:3478|u2|p2"),
+            ["turn:1.2.3.4:3478|u|p", "turn:5.6.7.8:3478|u2|p2"],
+        )
+        merged = merge_ice_servers(servers, [{"urls": ["stun:stun.l.google.com:19302"]}])
+        self.assertEqual(len(merged), 4)
 
     def test_path_traversal_blocked(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
