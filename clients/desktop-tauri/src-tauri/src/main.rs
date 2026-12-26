@@ -2,6 +2,10 @@
 
 use std::fs;
 #[cfg(target_os = "macos")]
+use std::collections::hash_map::RandomState;
+#[cfg(target_os = "macos")]
+use std::hash::{BuildHasher, Hasher};
+#[cfg(target_os = "macos")]
 use std::io::Read;
 use std::io::Write;
 #[cfg(target_os = "macos")]
@@ -609,97 +613,98 @@ fn get_app_meta() -> AppMeta {
     }
 }
 
-#[tauri::command]
-async fn check_for_updates() -> Result<UpdateCheckResult, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let current = env!("CARGO_PKG_VERSION").to_string();
-        let os = std::env::consts::OS.to_string();
-        let arch = std::env::consts::ARCH.to_string();
-        let api_url = format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO);
-        let curl_bin = if cfg!(target_os = "windows") {
-            "curl.exe"
+fn check_for_updates_sync() -> Result<UpdateCheckResult, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let os = std::env::consts::OS.to_string();
+    let arch = std::env::consts::ARCH.to_string();
+    let api_url = format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO);
+    let curl_bin = if cfg!(target_os = "windows") {
+        "curl.exe"
+    } else {
+        "curl"
+    };
+
+    let mut cmd = Command::new(curl_bin);
+    cmd.args([
+        "-fsSL",
+        "--max-time",
+        "12",
+        "-H",
+        "Accept: application/vnd.github+json",
+        "-H",
+        "User-Agent: OmniDesk-Updater",
+        &api_url,
+    ]);
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("无法调用系统网络工具检查更新: {}", e))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "连接 GitHub Releases 失败，请稍后重试或手动前往 Releases 页面".to_string()
         } else {
-            "curl"
-        };
+            format!("检查更新失败: {}", stderr)
+        });
+    }
 
-        let mut cmd = Command::new(curl_bin);
-        cmd.args([
-            "-fsSL",
-            "--max-time",
-            "12",
-            "-H",
-            "Accept: application/vnd.github+json",
-            "-H",
-            "User-Agent: OmniDesk-Updater",
-            &api_url,
-        ]);
-        #[cfg(target_os = "windows")]
-        {
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("解析更新信息失败: {}", e))?;
+    let tag = parsed
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if tag.is_empty() {
+        return Err("未在 GitHub Releases 找到已发布版本".to_string());
+    }
+    let latest_clean = tag.trim_start_matches('v').trim_start_matches('V').to_string();
+    let release_url = parsed
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or(RELEASES_PAGE_URL)
+        .to_string();
+    let release_notes = parsed
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let assets = parsed
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .map(|a| a.as_slice())
+        .unwrap_or(&[]);
+    let (asset_name, download_url, asset_size) = pick_matching_asset(assets, &os, &arch);
 
-        let output = cmd
-            .output()
-            .map_err(|e| format!("无法调用系统网络工具检查更新: {}", e))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "连接 GitHub Releases 失败，请稍后重试或手动前往 Releases 页面".to_string()
-            } else {
-                format!("检查更新失败: {}", stderr)
-            });
-        }
-
-        let parsed: serde_json::Value = serde_json::from_slice(&output.stdout)
-            .map_err(|e| format!("解析更新信息失败: {}", e))?;
-        let tag = parsed
-            .get("tag_name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if tag.is_empty() {
-            return Err("未在 GitHub Releases 找到已发布版本".to_string());
-        }
-        let latest_clean = tag.trim_start_matches('v').trim_start_matches('V').to_string();
-        let release_url = parsed
-            .get("html_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or(RELEASES_PAGE_URL)
-            .to_string();
-        let release_notes = parsed
-            .get("body")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let assets = parsed
-            .get("assets")
-            .and_then(|v| v.as_array())
-            .map(|a| a.as_slice())
-            .unwrap_or(&[]);
-        let (asset_name, download_url, asset_size) = pick_matching_asset(assets, &os, &arch);
-
-        Ok(UpdateCheckResult {
-            has_update: is_newer_version(&latest_clean, &current),
-            current_version: current,
-            latest_version: latest_clean,
-            release_url,
-            release_notes,
-            asset_name,
-            download_url,
-            asset_size,
-            os,
-            arch,
-        })
+    Ok(UpdateCheckResult {
+        has_update: is_newer_version(&latest_clean, &current),
+        current_version: current,
+        latest_version: latest_clean,
+        release_url,
+        release_notes,
+        asset_name,
+        download_url,
+        asset_size,
+        os,
+        arch,
     })
-    .await
-    .map_err(|e| format!("检查更新任务异常: {}", e))?
 }
 
 #[tauri::command]
-async fn download_and_open_update(
-    app: AppHandle,
+async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    tauri::async_runtime::spawn_blocking(check_for_updates_sync)
+        .await
+        .map_err(|e| format!("检查更新任务异常: {}", e))?
+}
+
+fn download_and_open_update_sync(
+    app: &AppHandle,
     download_url: String,
     asset_name: String,
 ) -> Result<DownloadUpdateResult, String> {
@@ -724,53 +729,62 @@ async fn download_and_open_update(
         .or_else(|_| app.path().home_dir().map(|h| h.join("Downloads")))
         .unwrap_or_else(|_| std::env::temp_dir());
 
+    let _ = fs::create_dir_all(&downloads_dir);
+    let dest = downloads_dir.join(&safe_name);
+    let dest_str = dest.to_string_lossy().to_string();
+    let curl_bin = if cfg!(target_os = "windows") {
+        "curl.exe"
+    } else {
+        "curl"
+    };
+
+    let mut cmd = Command::new(curl_bin);
+    cmd.args([
+        "-fSL",
+        "--max-time",
+        "300",
+        "-o",
+        &dest_str,
+        &url,
+    ]);
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("无法启动下载器: {}", e))?;
+    if !output.status.success() {
+        let _ = fs::remove_file(&dest);
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "下载安装包失败，请改用浏览器手动下载".to_string()
+        } else {
+            format!("下载安装包失败: {}", stderr)
+        });
+    }
+
+    let opened = if cfg!(target_os = "linux") {
+        open_path_or_url_os(&downloads_dir.to_string_lossy())
+    } else {
+        open_path_or_url_os(&dest_str)
+    };
+
+    Ok(DownloadUpdateResult {
+        saved_path: dest_str,
+        opened,
+    })
+}
+
+#[tauri::command]
+async fn download_and_open_update(
+    app: AppHandle,
+    download_url: String,
+    asset_name: String,
+) -> Result<DownloadUpdateResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _ = fs::create_dir_all(&downloads_dir);
-        let dest = downloads_dir.join(&safe_name);
-        let dest_str = dest.to_string_lossy().to_string();
-        let curl_bin = if cfg!(target_os = "windows") {
-            "curl.exe"
-        } else {
-            "curl"
-        };
-
-        let mut cmd = Command::new(curl_bin);
-        cmd.args([
-            "-fSL",
-            "--max-time",
-            "300",
-            "-o",
-            &dest_str,
-            &url,
-        ]);
-        #[cfg(target_os = "windows")]
-        {
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-
-        let output = cmd
-            .output()
-            .map_err(|e| format!("无法启动下载器: {}", e))?;
-        if !output.status.success() {
-            let _ = fs::remove_file(&dest);
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(if stderr.is_empty() {
-                "下载安装包失败，请改用浏览器手动下载".to_string()
-            } else {
-                format!("下载安装包失败: {}", stderr)
-            });
-        }
-
-        let opened = if cfg!(target_os = "linux") {
-            open_path_or_url_os(&downloads_dir.to_string_lossy())
-        } else {
-            open_path_or_url_os(&dest_str)
-        };
-
-        Ok(DownloadUpdateResult {
-            saved_path: dest_str,
-            opened,
-        })
+        download_and_open_update_sync(&app, download_url, asset_name)
     })
     .await
     .map_err(|e| format!("下载更新任务异常: {}", e))?
@@ -971,33 +985,218 @@ const EMBEDDED_MANIFEST_JSON: &[u8] = include_bytes!("../../../ui/manifest.json"
 #[cfg(target_os = "macos")]
 const EMBEDDED_SW_JS: &[u8] = include_bytes!("../../../ui/sw.js");
 
-/// Serve UI over http://127.0.0.1 on macOS so WKWebView treats the origin as a Secure Context
-/// and natively enables WebRTC (RTCPeerConnection) + plain ws:// / http:// connections!
 #[cfg(target_os = "macos")]
-fn start_macos_loopback_ui_server() -> Option<u16> {
+fn generate_ipc_token() -> String {
+    let mut h1 = RandomState::new().build_hasher();
+    h1.write_u32(std::process::id());
+    let mut h2 = RandomState::new().build_hasher();
+    h2.write_u64(h1.finish() ^ 0x9E37_79B9_7F4A_7C15);
+    format!("{:016x}{:016x}", h1.finish(), h2.finish())
+}
+
+#[cfg(target_os = "macos")]
+fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, String, Vec<u8>)> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut buf = Vec::with_capacity(2048);
+    let mut tmp = [0u8; 2048];
+    let header_end = loop {
+        let n = stream.read(&mut tmp).ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if buf.len() > 32 * 1024 {
+            return None;
+        }
+    };
+    let head_str = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let mut lines = head_str.lines();
+    let first = lines.next()?;
+    let mut parts = first.split_whitespace();
+    let method = parts.next()?.to_string();
+    let raw_path = parts.next()?.to_string();
+    let path = raw_path.split('?').next().unwrap_or("/").to_string();
+
+    let mut content_len: usize = 0;
+    let mut token_hdr = String::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let kl = k.trim().to_ascii_lowercase();
+            if kl == "content-length" {
+                content_len = v.trim().parse::<usize>().unwrap_or(0).min(64 * 1024);
+            } else if kl == "x-omnidesk-ipc-token" {
+                token_hdr = v.trim().to_string();
+            }
+        }
+    }
+
+    let mut body = buf[header_end..].to_vec();
+    while body.len() < content_len {
+        let remaining = content_len - body.len();
+        let take = remaining.min(tmp.len());
+        let n = stream.read(&mut tmp[..take]).ok()?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&tmp[..n]);
+    }
+    body.truncate(content_len);
+    Some((method, path, token_hdr, body))
+}
+
+#[cfg(target_os = "macos")]
+fn dispatch_macos_ipc(app: &AppHandle, cmd: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let get_str = |k: &str| -> String {
+        args.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let get_bool = |k: &str, def: bool| -> bool {
+        args.get(k).and_then(|v| v.as_bool()).unwrap_or(def)
+    };
+    let get_u16 = |k: &str, def: u16| -> u16 {
+        args.get(k)
+            .and_then(|v| v.as_u64())
+            .and_then(|n| u16::try_from(n).ok())
+            .unwrap_or(def)
+    };
+
+    match cmd {
+        "get_bundled_host_status" => {
+            let state = app.state::<HostManager>();
+            let res = get_bundled_host_status(app.clone(), state);
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "configure_bundled_host" => {
+            let state = app.state::<HostManager>();
+            let res = configure_bundled_host(
+                app.clone(),
+                state,
+                get_str("mode"),
+                get_str("relayUrl"),
+                get_str("relayToken"),
+                get_u16("port", 8765),
+                get_bool("autoStart", true),
+            );
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "stop_bundled_host" => {
+            let state = app.state::<HostManager>();
+            let res = stop_bundled_host(state);
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "proxy_relay_devices" => {
+            let res = proxy_relay_devices(get_str("relayUrl"), get_str("relayToken"))?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "get_app_meta" => {
+            let res = get_app_meta();
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "check_for_updates" => {
+            let res = check_for_updates_sync()?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "download_and_open_update" => {
+            let res = download_and_open_update_sync(app, get_str("downloadUrl"), get_str("assetName"))?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "open_external_url" => {
+            let res = open_external_url(get_str("url"))?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "get_desktop_prefs" => {
+            let state = app.state::<HostManager>();
+            let res = get_desktop_prefs(app.clone(), state);
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "set_desktop_prefs" => {
+            let state = app.state::<HostManager>();
+            let res = set_desktop_prefs(
+                app.clone(),
+                state,
+                get_bool("launchAtLogin", false),
+                get_bool("minimizeToTray", true),
+            )?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "quit_app" => {
+            let handle = app.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(120));
+                quit_app(handle);
+            });
+            Ok(serde_json::Value::Null)
+        }
+        _ => Err(format!("未知桌面命令: {}", cmd)),
+    }
+}
+
+/// Serve UI over http://127.0.0.1 on macOS so WKWebView treats the origin as a Secure Context
+/// and natively enables WebRTC (RTCPeerConnection) + plain ws:// / http:// connections,
+/// with a token-authenticated /_omnidesk_ipc loopback bridge bypassing Tauri v2 remote ACL blocks!
+#[cfg(target_os = "macos")]
+fn start_macos_loopback_ui_server(app: AppHandle) -> Option<u16> {
     let listener = TcpListener::bind(("127.0.0.1", 18766))
         .or_else(|_| TcpListener::bind(("127.0.0.1", 0)))
         .ok()?;
     let port = listener.local_addr().ok()?.port();
+    let ipc_token = generate_ipc_token();
+    let html_with_token: Vec<u8> = {
+        let html_str = String::from_utf8_lossy(EMBEDDED_INDEX_HTML);
+        let meta = format!(
+            "<meta name=\"omnidesk-ipc-token\" content=\"{}\" /></head>",
+            ipc_token
+        );
+        html_str.replacen("</head>", &meta, 1).into_bytes()
+    };
+
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            let app_clone = app.clone();
+            let token_clone = ipc_token.clone();
+            let html_clone = html_with_token.clone();
             thread::spawn(move || {
                 let mut stream = stream;
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let mut buf = [0u8; 2048];
-                let n = match stream.read(&mut buf) {
-                    Ok(n) if n > 0 => n,
-                    _ => return,
+                let Some((method, path, req_token, body_bytes)) = read_http_request(&mut stream) else {
+                    return;
                 };
-                let req = String::from_utf8_lossy(&buf[..n]);
-                let raw_path = req
-                    .lines()
-                    .next()
-                    .and_then(|l| l.split_whitespace().nth(1))
-                    .unwrap_or("/");
-                let path = raw_path.split('?').next().unwrap_or("/");
-                let (content_type, body): (&str, &[u8]) = match path {
-                    "/" | "/index.html" => ("text/html; charset=utf-8", EMBEDDED_INDEX_HTML),
+
+                if method == "POST" && path == "/_omnidesk_ipc" {
+                    if req_token != token_clone {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: 31\r\nConnection: close\r\n\r\n{\"ok\":false,\"error\":\"Forbidden\"}",
+                        );
+                        return;
+                    }
+                    let resp_json = match serde_json::from_slice::<serde_json::Value>(&body_bytes) {
+                        Ok(req_obj) => {
+                            let cmd = req_obj.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
+                            let args = req_obj.get("args").cloned().unwrap_or(serde_json::Value::Null);
+                            match dispatch_macos_ipc(&app_clone, cmd, &args) {
+                                Ok(data) => serde_json::json!({ "ok": true, "data": data }),
+                                Err(err) => serde_json::json!({ "ok": false, "error": err }),
+                            }
+                        }
+                        Err(e) => serde_json::json!({ "ok": false, "error": format!("JSON 解析失败: {}", e) }),
+                    };
+                    let payload = resp_json.to_string().into_bytes();
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(&payload);
+                    let _ = stream.flush();
+                    return;
+                }
+
+                let (content_type, body): (&str, &[u8]) = match path.as_str() {
+                    "/" | "/index.html" => ("text/html; charset=utf-8", html_clone.as_slice()),
                     "/icon.svg" => ("image/svg+xml", EMBEDDED_ICON_SVG),
                     "/manifest.json" => ("application/manifest+json; charset=utf-8", EMBEDDED_MANIFEST_JSON),
                     "/sw.js" => ("application/javascript; charset=utf-8", EMBEDDED_SW_JS),
@@ -1055,7 +1254,7 @@ fn main() {
 
             // Unlock native WebRTC in macOS WKWebView via loopback Secure Context
             #[cfg(target_os = "macos")]
-            if let Some(ui_port) = start_macos_loopback_ui_server() {
+            if let Some(ui_port) = start_macos_loopback_ui_server(handle.clone()) {
                 if let Some(win) = app.get_webview_window("main") {
                     if let Ok(url) = format!("http://127.0.0.1:{}/", ui_port).parse::<tauri::Url>() {
                         let _ = win.navigate(url);

@@ -1296,7 +1296,7 @@
             独立客户端模式
           </div>
         </div>
-        <button id="sidebar-update-btn" class="theme-toggle-btn" title="检查 OmniDesk 新版本并一键下载更新">🔄 v4.0.0 · 检查更新</button>
+        <button id="sidebar-update-btn" class="theme-toggle-btn" title="检查 OmniDesk 新版本并一键下载更新">🔄 v4.0.1 · 检查更新</button>
         <button id="theme-toggle-btn" class="theme-toggle-btn" title="切换网易 UU 纯净蓝白 / 深色极夜主题">🌙 切换深色极夜</button>
       </div>
     </aside>
@@ -1763,7 +1763,7 @@
           <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
             <div>
               <div style="font-size: 14.5px; font-weight: 700;">软件版本与更新</div>
-              <div id="settings-version-text" style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">当前版本：v4.0.0</div>
+              <div id="settings-version-text" style="font-size: 12px; color: var(--text-dim); margin-top: 2px;">当前版本：v4.0.1</div>
               <div id="settings-update-status" style="font-size: 12px; color: var(--uu-blue); margin-top: 4px;">点击右侧按钮检查 GitHub Releases 最新安装包</div>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: 8px;">
@@ -4137,7 +4137,13 @@
       let tauriBootPolling = false;
       let localHostPollTimer = null;
 
+      function getMacLoopbackIpcToken() {
+        const meta = document.querySelector('meta[name="omnidesk-ipc-token"]');
+        return meta ? (meta.getAttribute("content") || "").trim() : "";
+      }
+
       function hasTauriHostBridge() {
+        if (getMacLoopbackIpcToken()) return true;
         return Boolean(
           window.__TAURI__ &&
           window.__TAURI__.core &&
@@ -4146,6 +4152,23 @@
       }
 
       async function invokeTauri(cmd, args) {
+        const token = getMacLoopbackIpcToken();
+        if (token) {
+          const res = await fetch("/_omnidesk_ipc", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-OmniDesk-IPC-Token": token
+            },
+            body: JSON.stringify({ cmd, args: args || {} })
+          });
+          if (!res.ok) throw new Error("Desktop IPC HTTP " + res.status);
+          const payload = await res.json();
+          if (!payload || payload.ok === false) {
+            throw new Error((payload && payload.error) ? payload.error : "桌面命令执行失败");
+          }
+          return payload.data;
+        }
         if (!hasTauriHostBridge()) return null;
         return await window.__TAURI__.core.invoke(cmd, args || {});
       }
@@ -5997,7 +6020,7 @@
       // =========================================================================
       //  CHECK FOR UPDATES & ONE-CLICK DOWNLOAD / INSTALLER LAUNCH
       // =========================================================================
-      const APP_FALLBACK_VERSION = "4.0.0";
+      const APP_FALLBACK_VERSION = "4.0.1";
       const RELEASES_URL = "https://github.com/yge09/omnidesk/releases";
       let appMeta = { version: APP_FALLBACK_VERSION, os: "", arch: "", releases_url: RELEASES_URL };
       let latestUpdateInfo = null;
@@ -6188,7 +6211,7 @@
         }
       });
 
-      if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+      if (!getMacLoopbackIpcToken() && "serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
         navigator.serviceWorker.register("./sw.js").catch(() => {});
       }
 
@@ -6206,8 +6229,8 @@
           renderVersionLabels();
         }).catch(() => renderVersionLabels());
         syncTauriHostStatus().then((st) => {
-          if (st && (st.running || st.auto_start || st.port_listening)) {
-            pollLocalHostUntilReady(45, 1000);
+          if (!st || st.running || st.auto_start || st.port_listening) {
+            pollLocalHostUntilReady(60, 1000);
           } else {
             fetchLocalHostInfo(false);
           }
